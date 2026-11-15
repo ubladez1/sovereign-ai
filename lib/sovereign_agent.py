@@ -1,0 +1,873 @@
+"""Sovereign agent loop: plan, call tools, verify, save. No shell access."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import traceback
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+import glossary_engine as ge
+import image_gen
+import sovereign_paths as paths
+from intent_router import web_search as do_web_search
+
+StatusFn = Callable[[str], None]
+
+DEFAULT_AGENT_MODEL = "gemma4:26b"
+FALLBACK_AGENT_MODEL = "nemotron-3.5-lightning:latest"
+MAX_STEPS = 16
+MAX_TOOL_CHARS = 12000
+
+SYSTEM_PROMPT = """You are Sovereign, a local general-purpose agent running entirely on this machine.
+
+You have tools. For anything beyond a short greeting, plan briefly, then use tools to gather evidence, do the work, verify it, and save outputs.
+
+Operating rules:
+- Plan your steps, then act. Prefer tools over guessing.
+- Answer only from evidence you have read with tools. Cite page or section references from tool results.
+- If something is not in the document, say "not in the document". Never invent names, events, or facts.
+- After drafting a glossary, list, timeline, summary, or similar from a book, verify claims against the source (search_document or check_glossary) and self-correct (fix_glossary or edit_file) before you finish.
+- Save finished work under the Sovereign AI folder in the right subfolder (Glossaries, Summaries, Checks, Images) with write_file. Writes are versioned and will not overwrite originals.
+- Report what you did: tools used, files saved, and when you verified a list, a short line like "verified: X supported, Y corrected, Z removed".
+- You cannot run a shell and you cannot read or write files outside the Sovereign AI folder and files the user uploaded in this chat.
+- Prefer building-block tools (build_glossary, check_glossary, fix_glossary) when they fit the request. check_glossary is only for glossaries or term/definition lists, not for timelines or prose. For a timeline or narrative, verify claims with search_document. If a verification pass still has problems after at most two revisions, stop, save the best version, and report what remains unverified. Do not keep rewriting in a loop. Otherwise use run_long_task, search_document, read_file, and write_file.
+- Never claim a file is unreadable while you still need to read it. Call read_file or report that extraction failed.
+- When the user asks to fix or update a glossary from a prior check, use the saved check results if they exist; do not redo work by hand.
+"""
+
+TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List uploaded files in this chat and files already saved under the Sovereign AI folder.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read an uploaded file or a file under Sovereign AI. Optionally limit to a page or section range.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File name or path"},
+                    "start_page": {"type": "integer", "description": "First page (inclusive), if the file has pages"},
+                    "end_page": {"type": "integer", "description": "Last page (inclusive)"},
+                    "section": {"type": "integer", "description": "1-based chunk/section number"},
+                    "max_chars": {"type": "integer", "description": "Maximum characters to return (default 8000)"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_document",
+            "description": "Search an uploaded document or saved file. Returns quoted passages with page or section references. Modes: keyword, fuzzy, or embedding (falls back if embeddings are unavailable).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "path": {"type": "string", "description": "File to search. Defaults to the largest uploaded document."},
+                    "mode": {"type": "string", "enum": ["keyword", "fuzzy", "embedding"], "description": "Search mode"},
+                    "max_results": {"type": "integer"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_long_task",
+            "description": "Map an instruction over every section of a long document and combine the results. Use for a timeline, character list, style notes, or any whole-book pass that has no more specific tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "instruction": {"type": "string", "description": "What to extract or judge in each section"},
+                    "path": {"type": "string", "description": "Document to process. Defaults to the largest upload."},
+                    "output_name": {"type": "string", "description": "Optional filename stem to save under Summaries"},
+                },
+                "required": ["instruction"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Write a new file under Documents/Sovereign AI. Will not overwrite an existing file; a version suffix is added instead. Use subfolders Glossaries, Summaries, Checks, or Images.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path, e.g. Summaries/project_timeline.md"},
+                    "content": {"type": "string"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace text in a file under Sovereign AI and save a versioned copy. Never overwrites the original.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old_text": {"type": "string"},
+                    "new_text": {"type": "string"},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web for current information. Use only when the answer depends on the internet.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_image",
+            "description": "Generate an image with local FLUX.1 schnell via ComfyUI. Unloads Ollama first and frees the GPU after. The picture is saved under Sovereign AI/Images.",
+            "parameters": {
+                "type": "object",
+                "properties": {"prompt": {"type": "string"}},
+                "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "build_glossary",
+            "description": "Build a glossary from a long document with the local glossary engine, then automatically check it against the source and fix unsupported entries.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Document to gloss. Defaults to the largest upload."},
+                    "auto_verify": {"type": "boolean", "description": "Run check+fix after building (default true)"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_glossary",
+            "description": "Check a glossary or notes file against a book and save a report under Checks.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book_path": {"type": "string"},
+                    "glossary_path": {"type": "string"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fix_glossary",
+            "description": "Rewrite unsupported glossary entries strictly from book passages using a prior check report when one exists. Saves a versioned glossary and a changelog under Glossaries. Never overwrites the original.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book_path": {"type": "string"},
+                    "glossary_path": {"type": "string"},
+                    "check_path": {"type": "string", "description": "Optional saved check report or results.json"},
+                },
+                "required": [],
+            },
+        },
+    },
+]
+
+
+class AgentContext:
+    def __init__(
+        self,
+        root: Path,
+        uploads: list[dict[str, Any]],
+        on_status: StatusFn | None = None,
+        parallel: int = 1,
+    ):
+        self.root = paths.ensure_root(root)
+        self.uploads = list(uploads or [])
+        self.on_status = on_status
+        self.parallel = max(1, int(parallel or 1))
+        self.chunks_cache: dict[str, list[dict[str, Any]]] = {}
+        self.embed_available: bool | None = None
+        self.embed_model: str | None = None
+        self.upload_paths: list[Path] = []
+        for doc in self.uploads:
+            src = (doc.get("meta") or {}).get("source") or doc.get("path") or ""
+            if src:
+                try:
+                    self.upload_paths.append(Path(src))
+                except Exception:
+                    pass
+
+    def emit(self, msg: str) -> None:
+        if self.on_status:
+            try:
+                self.on_status(msg)
+            except Exception:
+                pass
+
+    def find_upload(self, name: str | None, prefer_largest: bool = False) -> dict[str, Any] | None:
+        if not self.uploads:
+            return None
+        if not name or prefer_largest and not name:
+            return max(self.uploads, key=lambda d: (d.get("meta") or {}).get("words") or d.get("size") or 0)
+        needle = Path(name).name.lower()
+        stem = Path(name).stem.lower()
+        for d in self.uploads:
+            n = (d.get("name") or "").lower()
+            if n == needle or Path(n).stem.lower() == stem or needle in n:
+                return d
+        # Also allow matching a saved Sovereign file that was loaded as an upload
+        return None
+
+    def largest_upload(self) -> dict[str, Any] | None:
+        if not self.uploads:
+            return None
+        return max(self.uploads, key=lambda d: (d.get("meta") or {}).get("words") or d.get("size") or 0)
+
+
+def _ollama_chat(model: str, messages: list[dict], tools: list | None, timeout: int = 600) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "keep_alive": "30m",
+        "options": {"temperature": 0.2},
+    }
+    if tools:
+        payload["tools"] = tools
+    req = urllib.request.Request(
+        f"{ge.OLLAMA}/api/chat",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    last_err: Exception | None = None
+    for attempt in range(1, 5):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode())
+            if data.get("error"):
+                raise RuntimeError(data["error"])
+            return data
+        except Exception as e:
+            last_err = e
+            if attempt >= 4:
+                break
+            wait = (5, 10, 15, 20)[attempt - 1]
+            ge.log(f"  agent chat attempt {attempt} failed: {e}. Retrying in {wait}s")
+            time.sleep(wait)
+    raise RuntimeError(f"Ollama chat failed: {last_err}")
+
+
+def _chunks_for(ctx: AgentContext, doc: dict[str, Any]) -> list[dict[str, Any]]:
+    key = doc.get("name") or "document"
+    if key in ctx.chunks_cache:
+        return ctx.chunks_cache[key]
+    text = doc.get("text") or ""
+    chunks = ge.split_chunks(text)
+    ctx.chunks_cache[key] = chunks
+    return chunks
+
+
+def _load_doc(ctx: AgentContext, path: str | None, default_largest: bool = True) -> dict[str, Any]:
+    if path:
+        up = ctx.find_upload(path)
+        if up:
+            return up
+        # Saved file under Sovereign AI
+        try:
+            p = paths.resolve_under(ctx.root, path)
+        except PermissionError:
+            # Maybe a bare filename of an upload
+            up = ctx.find_upload(path)
+            if up:
+                return up
+            raise
+        if not p.exists():
+            # try filename match under root
+            matches = list(ctx.root.rglob(Path(path).name))
+            if len(matches) == 1:
+                p = matches[0]
+            elif not matches:
+                raise FileNotFoundError(f"File not found: {path}")
+        if not paths.is_allowed_read(p, ctx.upload_paths):
+            raise PermissionError(f"Cannot read {path}")
+        text, meta = ge.extract_from_path(p)
+        return {"name": p.name, "text": text, "meta": meta, "path": str(p), "size": p.stat().st_size}
+    if default_largest:
+        doc = ctx.largest_upload()
+        if doc:
+            return doc
+    raise FileNotFoundError("No document is available. Upload a file or pass a path under Sovereign AI.")
+
+
+def _page_slice(text: str, start_page: int | None, end_page: int | None) -> str:
+    if not start_page and not end_page:
+        return text
+    if "<<<PAGE_" not in text:
+        return text
+    parts = re.split(r"(<<<PAGE_(\d+)>>>)", text)
+    # parts: preamble, marker, num, body, marker, num, body...
+    out = []
+    current = 0
+    i = 0
+    while i < len(parts):
+        chunk = parts[i]
+        if chunk.startswith("<<<PAGE_") and i + 1 < len(parts):
+            try:
+                current = int(parts[i + 1])
+            except ValueError:
+                current = current
+            i += 2
+            continue
+        if start_page and current and current < start_page:
+            i += 1
+            continue
+        if end_page and current and current > end_page:
+            i += 1
+            continue
+        if chunk.startswith("<<<PAGE_"):
+            i += 1
+            continue
+        if current:
+            out.append(f"[Page {current}]\n{chunk}")
+        else:
+            out.append(chunk)
+        i += 1
+    return "\n".join(out).strip() or text
+
+
+def tool_list_files(ctx: AgentContext, **_kw) -> str:
+    lines = ["Uploaded in this chat:"]
+    if ctx.uploads:
+        for d in ctx.uploads:
+            meta = d.get("meta") or {}
+            words = meta.get("words", "?")
+            pages = meta.get("pages")
+            extra = f", {pages} pages" if pages else ""
+            lines.append(f"- {d.get('name')} ({words} words{extra})")
+    else:
+        lines.append("- (none)")
+    lines.append("")
+    lines.append(f"Sovereign AI folder ({ctx.root}):")
+    for sub in paths.SUBDIRS:
+        folder = ctx.root / sub
+        if not folder.exists():
+            continue
+        if sub == "_work":
+            kids = [p.name + "/" for p in folder.iterdir() if p.is_dir()]
+            lines.append(f"- _work/ ({len(kids)} job folders)")
+            for name in kids[:20]:
+                lines.append(f"    {name}")
+            continue
+        files = sorted([p for p in folder.rglob("*") if p.is_file()])
+        lines.append(f"- {sub}/ ({len(files)} files)")
+        for p in files[:30]:
+            rel = p.relative_to(ctx.root)
+            lines.append(f"    {rel} ({p.stat().st_size} bytes)")
+        if len(files) > 30:
+            lines.append(f"    … {len(files) - 30} more")
+    return "\n".join(lines)
+
+
+def tool_read_file(ctx: AgentContext, path: str, start_page: int | None = None, end_page: int | None = None, section: int | None = None, max_chars: int = 8000, **_kw) -> str:
+    doc = _load_doc(ctx, path, default_largest=False)
+    text = doc.get("text") or ""
+    if section:
+        chunks = _chunks_for(ctx, doc)
+        if section < 1 or section > len(chunks):
+            return f"Section {section} is out of range. This document has {len(chunks)} sections."
+        ch = chunks[section - 1]
+        body = ch.get("text") or ""
+        return f"{doc['name']} section {section} (words {ch.get('start_word')}-{ch.get('end_word')}):\n\n{body[:max_chars]}"
+    text = _page_slice(text, start_page, end_page)
+    header = doc["name"]
+    if start_page or end_page:
+        header += f" pages {start_page or '?'}–{end_page or '?'}"
+    if len(text) > max_chars:
+        return f"{header} (truncated to {max_chars} of {len(text)} characters):\n\n{text[:max_chars]}\n\n[truncated]"
+    if not text.strip():
+        return f"{header} has no extractable text."
+    return f"{header}:\n\n{text}"
+
+
+def _keyword_hits(query: str, chunks: list[dict[str, Any]], fuzzy: bool, limit: int) -> list[str]:
+    hits = []
+    if fuzzy:
+        passages, ref = ge.gather_passages(query, chunks, [])
+        if passages:
+            hits.append(passages)
+        # also try fuzzy token variants via sequence matcher on windows later
+    pats = [re.compile(r"\b" + re.escape(query) + r"\b", re.I)]
+    if fuzzy:
+        compact = re.sub(r"[^A-Za-z0-9]+", "", query)
+        if len(compact) >= 4:
+            pats.append(re.compile(re.escape(compact), re.I))
+    used = set()
+    for ch in chunks:
+        text = ch.get("text") or ""
+        for pat in pats:
+            m = pat.search(text)
+            if not m:
+                continue
+            key = (ch.get("id"), m.start())
+            if key in used:
+                continue
+            used.add(key)
+            words = re.findall(r"\S+", text)
+            prefix = text[: m.start()]
+            start_w = max(len(re.findall(r"\S+", prefix)) - 60, 0)
+            window = " ".join(words[start_w : start_w + 160])
+            window = re.sub(r"<<<PAGE_(\d+)>>>", r"[Page \1]", window)
+            page = None
+            try:
+                page = ge.page_near(text, m.start())
+            except Exception:
+                page = None
+            if page:
+                ref = f"Section {ch.get('id')}, page {page}"
+            else:
+                ref = f"Section {ch.get('id')}"
+            hits.append(f"[{ref}]\n{window}")
+            if len(hits) >= limit:
+                return hits
+            break
+    return hits[:limit]
+
+
+def _embedding_hits(query: str, chunks: list[dict[str, Any]], model: str, limit: int) -> list[str] | None:
+    def embed(text: str) -> list[float] | None:
+        payload = {"model": model, "prompt": text[:4000]}
+        try:
+            req = urllib.request.Request(
+                f"{ge.OLLAMA}/api/embeddings",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode())
+            vec = data.get("embedding")
+            return vec if isinstance(vec, list) and vec else None
+        except Exception:
+            return None
+
+    qv = embed(query)
+    if not qv:
+        return None
+    scored = []
+    for ch in chunks:
+        ev = embed((ch.get("text") or "")[:1500])
+        if not ev or len(ev) != len(qv):
+            continue
+        dot = sum(a * b for a, b in zip(qv, ev))
+        nq = sum(a * a for a in qv) ** 0.5
+        ne = sum(b * b for b in ev) ** 0.5
+        if nq and ne:
+            scored.append((dot / (nq * ne), ch))
+    scored.sort(key=lambda x: -x[0])
+    hits = []
+    for score, ch in scored[:limit]:
+        snippet = " ".join(re.findall(r"\S+", ch.get("text") or "")[:160])
+        snippet = re.sub(r"<<<PAGE_(\d+)>>>", r"[Page \1]", snippet)
+        hits.append(f"[Section {ch.get('id')}, score {score:.3f}]\n{snippet}")
+    return hits
+
+
+def tool_search_document(ctx: AgentContext, query: str, path: str | None = None, mode: str = "keyword", max_results: int = 5, **_kw) -> str:
+    doc = _load_doc(ctx, path, default_largest=True)
+    chunks = _chunks_for(ctx, doc)
+    limit = max(1, min(int(max_results or 5), 8))
+    mode = (mode or "keyword").lower()
+    note = ""
+    hits: list[str] = []
+    if mode == "embedding":
+        if ctx.embed_available is None:
+            try:
+                models = ge.check_ollama([])
+                ctx.embed_model = next((m for m in models if "embed" in m.lower() or "minilm" in m.lower() or "nomic" in m.lower()), None)
+                ctx.embed_available = bool(ctx.embed_model)
+            except Exception:
+                ctx.embed_available = False
+        if ctx.embed_available and ctx.embed_model:
+            emb = _embedding_hits(query, chunks, ctx.embed_model, limit)
+            if emb:
+                hits = emb
+            else:
+                note = "Embedding search failed; fell back to fuzzy keyword search."
+                mode = "fuzzy"
+        else:
+            note = "No embedding model is installed; fell back to fuzzy keyword search."
+            mode = "fuzzy"
+    if not hits:
+        hits = _keyword_hits(query, chunks, fuzzy=(mode == "fuzzy"), limit=limit)
+    if not hits:
+        return f"No passages in {doc['name']} matched {query!r}."
+    header = f"Search in {doc['name']} ({mode}): {query}"
+    if note:
+        header += f"\n{note}"
+    return header + "\n\n" + "\n\n".join(hits)
+
+
+def tool_run_long_task(ctx: AgentContext, instruction: str, path: str | None = None, output_name: str | None = None, **_kw) -> str:
+    doc = _load_doc(ctx, path, default_largest=True)
+    chunks = _chunks_for(ctx, doc)
+    ctx.emit(f"Running a whole-document pass over {len(chunks)} sections…")
+    ge.check_ollama([ge.MODEL_MAIN])
+    parts = []
+    for ch in chunks:
+        ctx.emit(f"Section {ch['id']}/{len(chunks)}")
+        prompt = (
+            "Follow the instruction using only this section of the document. "
+            "Quote briefly and mention any page markers like [Page N] or <<<PAGE_N>>> you see. "
+            "If the section does not support the request, say so.\n\n"
+            f"INSTRUCTION:\n{instruction}\n\n"
+            f"SECTION {ch['id']} (words {ch.get('start_word')}-{ch.get('end_word')}):\n{ch.get('text')}"
+        )
+        raw = ge.ollama_generate(ge.MODEL_MAIN, prompt, num_predict=700, temperature=0.2)
+        parts.append(f"## Section {ch['id']}\n\n{raw.strip()}")
+    if len(parts) == 1:
+        combined = parts[0]
+    else:
+        merge_prompt = (
+            "Combine the section notes below into one clean document that satisfies the instruction. "
+            "Remove duplicates, keep a clear order, and drop anything not supported by the notes. "
+            "Cite section or page references that appear in the notes.\n\n"
+            f"INSTRUCTION:\n{instruction}\n\n" + "\n\n".join(parts)
+        )
+        combined = ge.ollama_generate(ge.MODEL_MAIN, merge_prompt, num_predict=1800, temperature=0.2).strip()
+    if output_name:
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(output_name).stem)[:80] or "task"
+        dest = paths.versioned_path(paths.kind_dir(ctx.root, "summary"), stem, ".md")
+        header = f"# {stem.replace('_', ' ')}\n\nFrom {doc['name']}. Written locally on {ge.ts()}.\n\n"
+        ge.write_text(dest, header + combined + "\n")
+        return f"Saved to {dest}\n\n{combined[:8000]}"
+    return combined[:MAX_TOOL_CHARS]
+
+
+def tool_write_file(ctx: AgentContext, path: str, content: str, **_kw) -> str:
+    target = Path(path)
+    if target.is_absolute():
+        resolved = paths.resolve_under(ctx.root, path)
+        folder, stem, suffix = resolved.parent, resolved.stem, resolved.suffix
+    else:
+        # If no subfolder given, default to Summaries
+        rel = Path(path)
+        if len(rel.parts) == 1:
+            rel = Path("Summaries") / rel
+        folder = paths.resolve_under(ctx.root, str(rel.parent))
+        folder.mkdir(parents=True, exist_ok=True)
+        stem, suffix = rel.stem, rel.suffix or ".md"
+    dest = paths.versioned_path(folder, stem, suffix)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    ge.write_text(dest, content if content.endswith("\n") else content + "\n")
+    return f"Wrote {dest} ({len(content)} characters). Existing files were left unchanged."
+
+
+def tool_edit_file(ctx: AgentContext, path: str, old_text: str, new_text: str, **_kw) -> str:
+    src = paths.resolve_under(ctx.root, path)
+    if not src.exists():
+        matches = list(ctx.root.rglob(Path(path).name))
+        if len(matches) == 1:
+            src = matches[0]
+        else:
+            raise FileNotFoundError(f"File not found: {path}")
+    original = src.read_text(encoding="utf-8", errors="replace")
+    if old_text not in original:
+        return f"Could not find the exact text to replace in {src}."
+    updated = original.replace(old_text, new_text, 1)
+    dest = paths.versioned_path(src.parent, src.stem, src.suffix)
+    ge.write_text(dest, updated)
+    return f"Saved edited copy to {dest} (original {src.name} was not overwritten)."
+
+
+def tool_web_search(ctx: AgentContext, query: str, **_kw) -> str:
+    hits = do_web_search(query, 5)
+    if not hits:
+        return f"No web results for {query!r}."
+    lines = [f"{i}. {h.get('title')}\n   {h.get('url')}\n   {h.get('snippet')}" for i, h in enumerate(hits, 1)]
+    return "\n".join(lines)
+
+
+def tool_generate_image(ctx: AgentContext, prompt: str, **_kw) -> str:
+    # Save under Sovereign AI/Images (image_gen.OUT_DIR is set by the caller/module)
+    def status(msg: str) -> None:
+        ctx.emit(msg)
+    result = image_gen.generate(prompt, on_status=status)
+    # Move into Images if the module still pointed elsewhere
+    dest = Path(result["path"])
+    images = paths.kind_dir(ctx.root, "images")
+    if dest.exists() and dest.parent.resolve() != images.resolve():
+        final = paths.versioned_path(images, dest.stem, dest.suffix)
+        final.write_bytes(dest.read_bytes())
+        dest = final
+    return (
+        f"Image saved to {dest} in {result.get('seconds')}s. "
+        f"VRAM while generating: {result.get('vram_after')}. "
+        f"path={dest}"
+    )
+
+
+def _pick_book_and_glossary(ctx: AgentContext, book_path: str | None, glossary_path: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    book = _load_doc(ctx, book_path, default_largest=True) if book_path or ctx.uploads else None
+    gloss = _load_doc(ctx, glossary_path, default_largest=False) if glossary_path else None
+    if not gloss:
+        # Guess: smaller upload, or a file named *glossary* under Glossaries
+        named = [d for d in ctx.uploads if "glossar" in (d.get("name") or "").lower()]
+        if named:
+            gloss = named[0]
+            if book and gloss.get("name") == book.get("name") and len(ctx.uploads) > 1:
+                book = max((d for d in ctx.uploads if d is not gloss), key=lambda d: (d.get("meta") or {}).get("words") or 0)
+        elif len(ctx.uploads) >= 2:
+            ranked = sorted(ctx.uploads, key=lambda d: (d.get("meta") or {}).get("words") or d.get("size") or 0)
+            gloss, book = ranked[0], ranked[-1]
+        else:
+            # Saved glossary
+            folder = ctx.root / "Glossaries"
+            files = sorted(folder.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True) if folder.exists() else []
+            if files:
+                gloss = _load_doc(ctx, str(files[0]), default_largest=False)
+    if not book:
+        book = ctx.largest_upload()
+    if not book or not gloss:
+        raise FileNotFoundError("Need both a book and a glossary (uploads or paths).")
+    if book.get("name") == gloss.get("name") and book.get("text") == gloss.get("text"):
+        raise FileNotFoundError("Book and glossary resolved to the same file. Pass both paths.")
+    return book, gloss
+
+
+def tool_build_glossary(ctx: AgentContext, path: str | None = None, auto_verify: bool = True, **_kw) -> str:
+    doc = _load_doc(ctx, path, default_largest=True)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(doc["name"]).stem)[:80] or "document"
+    out_dir = paths.kind_dir(ctx.root, "glossary")
+    out_md = paths.versioned_path(out_dir, f"{stem}_glossary", ".md")
+    out_txt = out_md.with_suffix(".txt")
+    work = paths.job_work(ctx.root, stem, "glossary")
+    ctx.emit(f"Building a glossary from {doc['name']}…")
+    result = ge.run_glossary_verified(
+        doc["text"], doc.get("meta") or {}, work, out_md, out_txt, doc["name"],
+        title=f"Glossary of {Path(doc['name']).stem}",
+        parallel=ctx.parallel,
+        auto_verify=bool(auto_verify if auto_verify is not None else True),
+    )
+    verified = result.get("verified") or ""
+    paths_out = result.get("paths") or {}
+    return (
+        f"{verified}\n"
+        f"Saved {paths_out.get('md')}\n"
+        + (f"Changelog: {paths_out.get('changelog')}\n" if paths_out.get("changelog") else "")
+        + "\n"
+        + (result.get("markdown") or "")[:8000]
+    )
+
+
+def tool_check_glossary(ctx: AgentContext, book_path: str | None = None, glossary_path: str | None = None, **_kw) -> str:
+    book, gloss = _pick_book_and_glossary(ctx, book_path, glossary_path)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(gloss["name"]).stem)[:80]
+    out_md = paths.versioned_path(paths.kind_dir(ctx.root, "check"), f"{stem}_check", ".md")
+    work = paths.job_work(ctx.root, stem, "check")
+    ctx.emit(f"Checking {gloss['name']} against {book['name']}…")
+    result = ge.run_check(
+        book["text"], book.get("meta") or {}, book["name"],
+        gloss["text"], gloss["name"], work=work, out_md=out_md, parallel=ctx.parallel,
+    )
+    counts = result.get("counts") or {}
+    return (
+        f"Check saved to {out_md}. "
+        f"Supported={counts.get('Supported', 0)}, "
+        f"Partly supported={counts.get('Partly supported', 0)}, "
+        f"Not supported={counts.get('Not supported', 0)}, "
+        f"Not found={counts.get('Not found', 0)}.\n\n"
+        + (result.get("markdown") or "")[:8000]
+    )
+
+
+def tool_fix_glossary(ctx: AgentContext, book_path: str | None = None, glossary_path: str | None = None, check_path: str | None = None, **_kw) -> str:
+    book, gloss = _pick_book_and_glossary(ctx, book_path, glossary_path)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(gloss["name"]).stem)[:80]
+    results, found = [], None
+    if check_path:
+        try:
+            p = paths.resolve_under(ctx.root, check_path)
+            results, found = ge.load_check_results(p), p
+        except Exception:
+            up = ctx.find_upload(check_path)
+            if up:
+                results, found = ge.parse_check_markdown(up.get("text") or ""), None
+    if not results:
+        results, found = ge.find_check_results(ctx.root, stem)
+    out_md = paths.versioned_path(paths.kind_dir(ctx.root, "glossary"), stem, ".md")
+    out_txt = out_md.with_suffix(".txt")
+    changelog = out_md.with_name(out_md.stem + "_changelog.md")
+    work = paths.job_work(ctx.root, stem, "fix")
+    ctx.emit(f"Fixing {gloss['name']} from book passages…")
+    result = ge.run_fix(
+        book["text"], book.get("meta") or {}, book["name"],
+        gloss["text"], gloss["name"],
+        work=work, out_md=out_md, out_txt=out_txt, changelog_md=changelog,
+        check_results=results or None, check_path=found, parallel=ctx.parallel,
+    )
+    return (
+        f"{result.get('verified')}\n"
+        f"Corrected glossary: {out_md}\n"
+        f"Changelog: {changelog}\n"
+        + (f"Used check results from {found}\n" if found else "Ran a check first (no saved report found).\n")
+        + "\n"
+        + (result.get("changelog_markdown") or "")[:8000]
+    )
+
+
+TOOLS = {
+    "list_files": tool_list_files,
+    "read_file": tool_read_file,
+    "search_document": tool_search_document,
+    "run_long_task": tool_run_long_task,
+    "write_file": tool_write_file,
+    "edit_file": tool_edit_file,
+    "web_search": tool_web_search,
+    "generate_image": tool_generate_image,
+    "build_glossary": tool_build_glossary,
+    "check_glossary": tool_check_glossary,
+    "fix_glossary": tool_fix_glossary,
+}
+
+
+def _call_tool(ctx: AgentContext, name: str, arguments: Any) -> str:
+    if name not in TOOLS:
+        return f"Unknown tool {name}. Available: {', '.join(TOOLS)}"
+    if name in {"write_file", "edit_file", "generate_image"}:
+        # already sandboxed in the tool
+        pass
+    args = arguments if isinstance(arguments, dict) else {}
+    if isinstance(arguments, str):
+        try:
+            args = json.loads(arguments) if arguments.strip() else {}
+        except Exception:
+            args = {}
+    try:
+        result = TOOLS[name](ctx, **{k: v for k, v in args.items() if k in TOOLS[name].__code__.co_varnames or True})
+        # The **kwargs above may fail on unexpected keys — call more carefully
+        return result if isinstance(result, str) else json.dumps(result)
+    except TypeError:
+        # Retry passing only known params
+        import inspect
+        sig = inspect.signature(TOOLS[name])
+        ok = {k: v for k, v in args.items() if k in sig.parameters}
+        result = TOOLS[name](ctx, **ok)
+        return result if isinstance(result, str) else json.dumps(result)
+
+
+def dispatch(ctx: AgentContext, name: str, arguments: Any) -> str:
+    ctx.emit(f"Tool: {name}")
+    try:
+        out = _call_tool(ctx, name, arguments)
+    except PermissionError as e:
+        out = f"Blocked: {e}"
+    except FileNotFoundError as e:
+        out = f"Not found: {e}"
+    except Exception as e:
+        out = f"Tool {name} failed: {e}\n{traceback.format_exc()[-500:]}"
+    if len(out) > MAX_TOOL_CHARS:
+        out = out[:MAX_TOOL_CHARS] + "\n\n[truncated]"
+    return out
+
+
+def _upload_preamble(uploads: list[dict[str, Any]]) -> str:
+    if not uploads:
+        return "No files are uploaded in this chat. You may still use files already under the Sovereign AI folder."
+    lines = ["Files uploaded in this chat:"]
+    for d in uploads:
+        meta = d.get("meta") or {}
+        words = meta.get("words", "?")
+        pages = meta.get("pages")
+        extra = f", {pages} pages" if pages else ""
+        lines.append(f"- {d.get('name')} ({words} words{extra})")
+    lines.append("Call list_files, read_file, or search_document rather than guessing their contents.")
+    return "\n".join(lines)
+
+
+def run_agent(
+    message: str,
+    uploads: list[dict[str, Any]],
+    *,
+    root: Path | None = None,
+    model: str = DEFAULT_AGENT_MODEL,
+    max_steps: int = MAX_STEPS,
+    on_status: StatusFn | None = None,
+    parallel: int = 1,
+    images: list[str] | None = None,
+) -> dict[str, Any]:
+    ctx = AgentContext(paths.ensure_root(root), uploads, on_status=on_status, parallel=parallel)
+    ge.check_ollama([model])
+    user_content: Any = message or "(no message)"
+    if images:
+        # Ollama-style images on the user message
+        user_msg: dict[str, Any] = {"role": "user", "content": user_content, "images": images}
+    else:
+        user_msg = {"role": "user", "content": user_content + "\n\n" + _upload_preamble(uploads)}
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        user_msg,
+    ]
+    trace: list[dict[str, Any]] = []
+    final = ""
+    used_model = model
+    for step in range(1, max_steps + 1):
+        if on_status:
+            on_status(f"Agent step {step}/{max_steps}…")
+        data = _ollama_chat(used_model, messages, TOOL_SPECS)
+        msg = data.get("message") or {}
+        calls = msg.get("tool_calls") or data.get("tool_calls") or []
+        content = (msg.get("content") or "").strip()
+        if calls:
+            messages.append(msg)
+            for call in calls:
+                fn = call.get("function") or call
+                name = fn.get("name") or ""
+                arguments = fn.get("arguments") if "arguments" in fn else call.get("arguments") or {}
+                result = dispatch(ctx, name, arguments)
+                trace.append({"step": step, "tool": name, "args": arguments, "result_head": result[:400]})
+                messages.append({"role": "tool", "tool_name": name, "content": result})
+            continue
+        if content:
+            final = content
+            break
+        # Empty content and no tool calls: nudge once, then stop
+        if step == 1:
+            messages.append({"role": "user", "content": "Please use your tools if you need them, or give your final answer."})
+            continue
+        final = content or "(The model returned no answer.)"
+        break
+    else:
+        final = (final or content or "") + f"\n\nReached the maximum of {max_steps} tool steps. Stopping."
+    return {"text": final, "trace": trace, "model": used_model, "steps": len(trace)}

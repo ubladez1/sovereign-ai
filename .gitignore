@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+.venv/
+venv/
+.env
+.webui_secret_key
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.log
+.DS_Store
+Thumbs.db
+# Local outputs and machine-specific data, never commit
+Documents/
+open-webui-data/
+AIStack/logs/
+AIStack/docling-venv/
+AIStack/ComfyUI/
+AIStack/docling-models/
