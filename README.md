@@ -77,7 +77,7 @@ tests/                    Router unit tests (no live models required)
 docs/TUTORIAL.md          Full step-by-step guide
 ```
 
-The Sovereign agent can list, read, and search documents; run a long map/merge job; write or edit versioned files under the Sovereign AI folder (no shell); search the web; generate an image; and build, check, and fix a glossary or term list. After it drafts a list or summary it can verify against the source and correct itself, up to a small step cap.
+The Sovereign agent keeps the full conversation in context, so follow-ups like "do that" or "what is my favorite color?" resolve against earlier turns. It can list, read, and search documents; run a long map/merge job; write or edit versioned files under the Sovereign AI folder (no shell); search the web; generate an image; and build, check, and fix a glossary or term list. After it drafts a list or summary it can verify against the source and correct itself, up to a small step cap. If Open WebUI Memory is enabled, lasting facts are injected into the assistant's context.
 
 ## Privacy
 

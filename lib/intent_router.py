@@ -53,14 +53,48 @@ image = draw, paint, or generate a new picture
 quick = a short factual question that can be answered in a few sentences
 chat = normal conversation, writing, or explanation
 
+Use the recent conversation to resolve follow-ups such as "do that" or "add that".
+If the latest message clearly continues a prior request, pick the route for that prior request.
+
+Recent conversation:
+{recent}
+
 User message:
 {message}
 
 Attachments: {attachments}
 """
 
+# Short replies that only make sense with the previous user turn.
+FOLLOWUP_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:"
+    r"do\s+(?:that|it|this)|please\s+do|go\s+ahead|continue|keep\s+going|"
+    r"same(?:\s+thing)?|and\s+then|also(?:\s+do)?"
+    r"|add\s+that(?:\s+\w+)*"
+    r"|should\s+i\s+add\s+that"
+    r"|can\s+you\s+(?:do\s+)?that"
+    r"|what\s+about\s+that"
+    r"|do\s+the\s+same"
+    r")\b",
+    re.I,
+)
 
-def rule_route(message: str, docs: list[dict], has_images: bool) -> Optional[str]:
+
+def is_followup(message: str) -> bool:
+    return bool(FOLLOWUP_RE.search((message or "").strip()))
+
+
+def rule_route(
+    message: str,
+    docs: list[dict],
+    has_images: bool,
+    previous_user: str = "",
+    _followup_resolved: bool = False,
+) -> Optional[str]:
+    if previous_user and not _followup_resolved and is_followup(message):
+        prior = rule_route(previous_user, docs, has_images, _followup_resolved=True)
+        if prior:
+            return prior
     msg = (message or "").strip()
     low = msg.lower()
     from doc_files import is_large
@@ -130,7 +164,12 @@ def rule_route(message: str, docs: list[dict], has_images: bool) -> Optional[str
     return None
 
 
-def bolt_classify(message: str, docs: list[dict], has_images: bool) -> str:
+def bolt_classify(
+    message: str,
+    docs: list[dict],
+    has_images: bool,
+    recent_context: str = "",
+) -> str:
     attach = ", ".join(
         f"{d.get('name')} ({(d.get('meta') or {}).get('words', '?')} words)" for d in docs
     ) or "none"
@@ -138,7 +177,11 @@ def bolt_classify(message: str, docs: list[dict], has_images: bool) -> str:
         attach = (attach + "; image(s) attached").strip("; ")
     raw = ge.ollama_generate(
         BOLT,
-        CLASSIFY_PROMPT.format(message=message or "(empty)", attachments=attach or "none"),
+        CLASSIFY_PROMPT.format(
+            message=message or "(empty)",
+            attachments=attach or "none",
+            recent=recent_context.strip() or "(none)",
+        ),
         num_predict=8,
         temperature=0.0,
     )
@@ -150,12 +193,18 @@ def bolt_classify(message: str, docs: list[dict], has_images: bool) -> str:
     return "chat"
 
 
-def classify(message: str, docs: list[dict], has_images: bool) -> tuple[str, str]:
-    ruled = rule_route(message, docs, has_images)
+def classify(
+    message: str,
+    docs: list[dict],
+    has_images: bool,
+    recent_context: str = "",
+    previous_user: str = "",
+) -> tuple[str, str]:
+    ruled = rule_route(message, docs, has_images, previous_user=previous_user)
     if ruled:
         return ruled, "rules"
     try:
-        route = bolt_classify(message, docs, has_images)
+        route = bolt_classify(message, docs, has_images, recent_context=recent_context)
         return route, "bolt"
     except Exception:
         if has_images:

@@ -179,7 +179,7 @@ The `--host 127.0.0.1` flag matters. The default can bind on all interfaces. Bin
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and create the first local admin account. Point Open WebUI at the local Ollama server (`http://127.0.0.1:11434`) if it is not detected automatically. Confirm `gemma4:26b` and the Nemotron models appear.
 
-Optional but useful: under Settings, then Personalization, turn on built-in **Memory** so the assistant can remember preferences across chats.
+Optional but useful: under Settings, then Personalization, turn on built-in **Memory** so the assistant can remember preferences across chats. The Sovereign pipe reads those memories from Open WebUI and adds them to the model context. Within a chat, the pipe also sends the full conversation (trimmed to fit the local context window) on every turn, including the agent, web, and document paths, so follow-ups work without repeating yourself.
 
 ## 2.3 A permanent start script
 

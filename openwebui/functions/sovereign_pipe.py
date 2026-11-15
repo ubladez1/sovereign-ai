@@ -1,8 +1,8 @@
 """
 title: Sovereign
 author: local
-version: 2.0.0
-description: Default general agent. Uses tools to read documents, verify claims, write files, search the web, and generate images.
+version: 2.1.0
+description: Default general assistant. Uses the full conversation, tools, optional user memory, web search, and image generation.
 required_open_webui_version: 0.13.0
 """
 
@@ -53,11 +53,11 @@ def _load_libs():
         if str(folder) not in sys.path:
             sys.path.insert(0, str(folder))
         import importlib
-        for name in ("sovereign_paths", "glossary_engine", "doc_files", "intent_router", "image_gen", "sovereign_agent"):
+        for name in ("sovereign_paths", "glossary_engine", "doc_files", "chat_history", "intent_router", "image_gen", "sovereign_agent"):
             path = folder / f"{name}.py"
             if not path.exists():
-                if name == "sovereign_agent":
-                    raise RuntimeError(f"sovereign_agent.py was not found in {folder}")
+                if name in {"sovereign_agent", "chat_history"}:
+                    raise RuntimeError(f"{name}.py was not found in {folder}")
                 continue
             spec = importlib.util.spec_from_file_location(name, path)
             mod = importlib.util.module_from_spec(spec)
@@ -68,7 +68,8 @@ def _load_libs():
         import intent_router
         import sovereign_agent
         import sovereign_paths
-        return ge, doc_files, intent_router, sovereign_agent, sovereign_paths, folder
+        import chat_history
+        return ge, doc_files, intent_router, sovereign_agent, sovereign_paths, chat_history, folder
     raise RuntimeError("Local engine libraries were not found.")
 
 
@@ -109,10 +110,30 @@ def _image_b64_list(body: dict, files, doc_files) -> list[str]:
     return out
 
 
-def _messages_for_chat(body: dict, extra_system: str | None = None) -> list[dict]:
+def _messages_for_chat(
+    body: dict,
+    extra_system: str | None = None,
+    history: list[dict] | None = None,
+    metadata: dict | None = None,
+) -> list[dict]:
     out = []
     if extra_system:
         out.append({"role": "system", "content": extra_system})
+    if history is not None:
+        for msg in history:
+            if isinstance(msg, dict) and msg.get("role") in {"system", "user", "assistant"}:
+                item = {"role": msg["role"], "content": msg.get("content") or ""}
+                if msg.get("images"):
+                    item["images"] = msg["images"]
+                out.append(item)
+        return out
+    # Fallback if helpers have not prepared history yet.
+    try:
+        import chat_history as ch
+
+        return _messages_for_chat(body, extra_system=extra_system, history=ch.trim_messages(body.get("messages") or [], metadata=metadata), metadata=metadata)
+    except Exception:
+        pass
     for msg in body.get("messages") or []:
         role = msg.get("role") or "user"
         if role not in {"system", "user", "assistant"}:
@@ -187,11 +208,16 @@ class Pipe:
                 )
 
         try:
-            ge, doc_files, intent, agent, spaths, folder = _load_libs()
+            ge, doc_files, intent, agent, spaths, ch, folder = _load_libs()
             ge.OLLAMA = self.valves.OLLAMA_URL.rstrip("/")
             root = spaths.ensure_root(self.valves.OUTPUT_DIR)
             data_dir = Path(self.valves.DATA_DIR)
-            message = _user_text(body)
+            message = ch.last_user_text(body, __metadata__) or _user_text(body)
+            history = ch.trim_messages(body.get("messages") or [], metadata=__metadata__)
+            memories = ch.load_memories(user=__user__, metadata=__metadata__, body=body, data_dir=data_dir)
+            memory_block = ch.format_memories(memories)
+            recent = ch.recent_context(body.get("messages") or [], metadata=__metadata__)
+            previous_user = ch.previous_user_text(body.get("messages") or [], metadata=__metadata__)
             loop = asyncio.get_event_loop()
 
             def on_status(msg: str) -> None:
@@ -213,15 +239,17 @@ class Pipe:
 
             await emit("Loading files…")
             docs = await asyncio.to_thread(load_docs)
-            images = _image_b64_list(body, __files__, doc_files)
+            images = _image_b64_list({"messages": [m for m in (body.get("messages") or []) if m.get("role") == "user"][-1:]}, __files__, doc_files)
 
             # Quick replies stay on Bolt. Everything else uses the agent loop.
-            route, how = await asyncio.to_thread(intent.classify, message, docs, bool(images))
+            route, how = await asyncio.to_thread(
+                intent.classify, message, docs, bool(images), recent, previous_user
+            )
             if route == "quick" and not docs and not images:
                 await emit("Route: Quick reply (Bolt e4b)")
                 payload = {
                     "model": intent.BOLT,
-                    "messages": _messages_for_chat(body),
+                    "messages": _messages_for_chat(body, extra_system=memory_block or None, history=history, metadata=__metadata__),
                     "stream": False,
                     "think": False,
                     "keep_alive": "30m",
@@ -247,6 +275,8 @@ class Pipe:
                     on_status=on_status,
                     parallel=int(self.valves.PARALLEL or 1),
                     images=images or None,
+                    history=history,
+                    memories=memories,
                 )
 
             result = await asyncio.to_thread(run)

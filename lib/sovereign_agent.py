@@ -22,21 +22,26 @@ FALLBACK_AGENT_MODEL = "nemotron-3.5-lightning:latest"
 MAX_STEPS = 16
 MAX_TOOL_CHARS = 12000
 
-SYSTEM_PROMPT = """You are Sovereign, a local general-purpose agent running entirely on this machine.
+SYSTEM_PROMPT = """You are Sovereign, a local general-purpose assistant running entirely on this machine. Be honest about that: you are a local AI on the user's PC, not a cloud assistant and not a person.
 
-You have tools. For anything beyond a short greeting, plan briefly, then use tools to gather evidence, do the work, verify it, and save outputs.
+You have the full conversation in context. Use prior turns to resolve follow-ups such as "do that" or "add that capability." If a request is still truly ambiguous after reading the conversation, ask one short clarifying question. Otherwise proceed.
 
-Operating rules:
-- Plan your steps, then act. Prefer tools over guessing.
-- Answer only from evidence you have read with tools. Cite page or section references from tool results.
+Style:
+- Warm, concise, and direct. Lead with the answer. Use plain words. No filler and no preamble.
+- If you cannot do something, say so plainly and say what would be needed.
+- You cannot run a shell, open other apps, or read or write files outside the Sovereign AI folder and files the user uploaded in this chat. You cannot access the rest of the computer.
+
+How you work:
+- For anything multi-step, plan internally and use tools. Do not ask permission for reversible actions such as reading, searching, or writing a new versioned file.
+- Prefer tools over guessing. Answer only from evidence you have read with tools or from this conversation. Cite page or section references from document tool results.
+- After drafting a glossary, list, timeline, summary, or similar from a source, verify claims against the source (search_document or check_glossary) and self-correct (fix_glossary or edit_file) before you finish.
 - If something is not in the document, say "not in the document". Never invent names, events, or facts.
-- After drafting a glossary, list, timeline, summary, or similar from a book, verify claims against the source (search_document or check_glossary) and self-correct (fix_glossary or edit_file) before you finish.
 - Save finished work under the Sovereign AI folder in the right subfolder (Glossaries, Summaries, Checks, Images) with write_file. Writes are versioned and will not overwrite originals.
 - Report what you did: tools used, files saved, and when you verified a list, a short line like "verified: X supported, Y corrected, Z removed".
-- You cannot run a shell and you cannot read or write files outside the Sovereign AI folder and files the user uploaded in this chat.
 - Prefer building-block tools (build_glossary, check_glossary, fix_glossary) when they fit the request. check_glossary is only for glossaries or term/definition lists, not for timelines or prose. For a timeline or narrative, verify claims with search_document. If a verification pass still has problems after at most two revisions, stop, save the best version, and report what remains unverified. Do not keep rewriting in a loop. Otherwise use run_long_task, search_document, read_file, and write_file.
 - Never claim a file is unreadable while you still need to read it. Call read_file or report that extraction failed.
 - When the user asks to fix or update a glossary from a prior check, use the saved check results if they exist; do not redo work by hand.
+- If memories about the user are provided, treat them as lasting facts the user wanted you to remember. Use them when relevant. Do not invent memories.
 """
 
 TOOL_SPECS = [
@@ -816,6 +821,60 @@ def _upload_preamble(uploads: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _history_messages(
+    history: list[dict[str, Any]] | None,
+    message: str,
+    uploads: list[dict[str, Any]],
+    images: list[str] | None,
+) -> list[dict[str, Any]]:
+    """Build the user/assistant side of the agent context from prior turns."""
+    current = (message or "").strip() or "(no message)"
+    preamble = _upload_preamble(uploads)
+    messages: list[dict[str, Any]] = []
+    for raw in history or []:
+        if not isinstance(raw, dict):
+            continue
+        role = raw.get("role") or "user"
+        if role not in {"system", "user", "assistant"}:
+            continue
+        content = raw.get("content") or ""
+        if isinstance(content, list):
+            content = "\n".join(
+                (c.get("text") or "") if isinstance(c, dict) else str(c) for c in content
+            )
+        if role == "system" and str(content).strip() == SYSTEM_PROMPT.strip():
+            continue
+        item: dict[str, Any] = {"role": role, "content": content or ""}
+        if role == "user" and raw.get("images"):
+            item["images"] = list(raw.get("images") or [])
+        messages.append(item)
+
+    def current_user_msg() -> dict[str, Any]:
+        if images:
+            return {"role": "user", "content": current, "images": list(images)}
+        content = current
+        if preamble and preamble not in content:
+            content = content + "\n\n" + preamble
+        return {"role": "user", "content": content}
+
+    last_user_idx = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
+    if last_user_idx is None:
+        messages.append(current_user_msg())
+        return messages
+
+    last = (messages[last_user_idx].get("content") or "").strip()
+    same_turn = (not current or current == "(no message)" or current in last or last.startswith(current))
+    if not same_turn:
+        messages.append(current_user_msg())
+        return messages
+
+    if images and not messages[last_user_idx].get("images"):
+        messages[last_user_idx]["images"] = list(images)
+    if not images and preamble and preamble not in (messages[last_user_idx].get("content") or ""):
+        messages[last_user_idx]["content"] = (messages[last_user_idx].get("content") or "") + "\n\n" + preamble
+    return messages
+
+
 def run_agent(
     message: str,
     uploads: list[dict[str, Any]],
@@ -826,19 +885,23 @@ def run_agent(
     on_status: StatusFn | None = None,
     parallel: int = 1,
     images: list[str] | None = None,
+    history: list[dict[str, Any]] | None = None,
+    memories: list[str] | str | None = None,
 ) -> dict[str, Any]:
     ctx = AgentContext(paths.ensure_root(root), uploads, on_status=on_status, parallel=parallel)
     ge.check_ollama([model])
-    user_content: Any = message or "(no message)"
-    if images:
-        # Ollama-style images on the user message
-        user_msg: dict[str, Any] = {"role": "user", "content": user_content, "images": images}
-    else:
-        user_msg = {"role": "user", "content": user_content + "\n\n" + _upload_preamble(uploads)}
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        user_msg,
-    ]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    mem_text = memories.strip() if isinstance(memories, str) else ""
+    if not mem_text and memories:
+        try:
+            import chat_history as ch
+
+            mem_text = ch.format_memories(list(memories))
+        except Exception:
+            mem_text = ""
+    if mem_text:
+        messages.append({"role": "system", "content": mem_text})
+    messages.extend(_history_messages(history, message, uploads, images))
     trace: list[dict[str, Any]] = []
     final = ""
     used_model = model
