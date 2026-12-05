@@ -15,6 +15,9 @@ set "WEB_SEARCH_ENGINE=duckduckgo"
 set "LOGDIR=%LOCALAPPDATA%\AIStack\logs"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 
+rem Open WebUI 0.13.5 needs C:\tmp on Windows (tempfile.mkdtemp(dir="/tmp")).
+if not exist "C:\tmp" mkdir "C:\tmp"
+rem Pinned: 0.13.5 migrated the DB, so older versions cannot open it; upgrade deliberately.
 echo [%DATE% %TIME%] Starting Open WebUI >> "%LOGDIR%\open-webui.log"
-uvx --python 3.11 open-webui@latest serve --host 127.0.0.1 --port 8080 >> "%LOGDIR%\open-webui.log" 2>&1
+uvx --python 3.11 open-webui==0.13.5 serve --host 127.0.0.1 --port 8080 >> "%LOGDIR%\open-webui.log" 2>&1
 echo [%DATE% %TIME%] Open WebUI exited with code %ERRORLEVEL% >> "%LOGDIR%\open-webui.log"
