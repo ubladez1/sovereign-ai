@@ -1,6 +1,6 @@
 # Speedups (research of 5 Dec 2026): what changed and how to deploy
 
-Branch `speedups`. Source research: `speedup_research.md`, `docs/Q3-long-context-memory.md`.
+Branch `speedups`. Source research: `docs/speedup_research.md`, `docs/Q3-long-context-memory.md`.
 US/allied models only; nothing Chinese-derived, nothing abliterated.
 
 ## Code changes (run on the PC after `InstallCode`)

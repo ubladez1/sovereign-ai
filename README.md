@@ -6,7 +6,8 @@ This repository is the code that goes with [docs/TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What you get
 
-- [Ollama](https://ollama.com/) serving local models on the GPU
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` for the default chat model (Gemma 4 26B QAT with an Unsloth MTP drafter), fully on the GPU
+- [Ollama](https://ollama.com/) for the fallback chat model, the router, Lightning, and embeddings
 - [Open WebUI](https://docs.openwebui.com/) as the chat page, auto-started at logon, listening only on `127.0.0.1`
 - [Docling Serve](https://github.com/docling-project/docling-serve) for GPU document reading
 - DuckDuckGo web search, used only when a question needs the internet
@@ -18,16 +19,20 @@ This repository is the code that goes with [docs/TUTORIAL.md](docs/TUTORIAL.md).
 
 ## Models (US and allied sources)
 
-The default models are chosen because they run locally, cover the jobs in this stack, and come from US or allied developers:
+The default models are chosen because they run locally, cover the jobs in this stack, and come from US or allied developers. On the reference PC (an RTX 5080 16 GB), default chat runs on llama.cpp's llama-server, fully on the GPU:
 
 | Role | Model | Source |
 | --- | --- | --- |
-| Main conversation, writing, documents, agent | `gemma4:26b` | Google (United States), Gemma license |
-| Fast routing, short answers, uploaded images | `nemotron-3.5-bolt:e4b` | NVIDIA (United States) |
-| Heavier multi-step plans | `nemotron-3.5-lightning` | NVIDIA (United States) |
-| Local image generation | FLUX.1 schnell fp8 | Black Forest Labs (Germany), Apache 2.0, via the official Comfy-Org pack |
+| Default chat | Gemma 4 26B QAT on llama-server, with the Unsloth MTP drafter (draft n=3, `--no-mmap`). About 216 tok/s on an RTX 5080 16 GB. | Google (United States), Gemma license; Unsloth drafter |
+| Fallback chat | Ollama `gemma4:26b-a4b-it-qat`, used when free VRAM is under 15 GB. llama-server is then skipped for 10 minutes. | Google (United States), Gemma license |
+| Fast routing, short answers, uploaded images | `nemotron-3.5-bolt:e4b` (kNN router) | NVIDIA (United States) |
+| Heavier multi-step plans | `nemotron-3.5-lightning` on Ollama | NVIDIA (United States) |
+| RAG embeddings and rerank | `nomic-embed-text` plus the Granite reranker r2 (`ibm-granite/granite-embedding-reranker-english-r2`) | Nomic AI (United States); IBM Granite (United States) |
+| Local image generation | FLUX.1 schnell fp8, via ComfyUI | Black Forest Labs (Germany), Apache 2.0, via the official Comfy-Org pack |
 
-You can substitute other local models, but keep the same roles (a small fast model, a mid-size main model, an optional larger agent model). Prefer official Ollama or Hugging Face tags from sources you trust.
+KV cache is q8_0, context is 16384, and `keep_alive` is 5m. Measured results and the deploy scripts are in [docs/SPEEDUPS.md](docs/SPEEDUPS.md).
+
+You can substitute other local models, but keep the same roles (a small fast model, a mid-size main model, an optional larger agent model). Prefer official Ollama, llama.cpp, or Hugging Face tags from sources you trust.
 
 This stack does not require any cloud model API.
 
@@ -71,10 +76,12 @@ Environment variables you can set, if you do not want the defaults:
 ```
 lib/                      Engine modules used by the pipes (keep these on disk)
 openwebui/functions/      Pipe source to import into Open WebUI
-scripts/windows/          Start scripts, scheduled-task registration, installers
+scripts/windows/          Start scripts, scheduled-task registration, installers, speedups
 comfyui/                  FLUX.1 schnell workflow JSON
 tests/                    Router unit tests (no live models required)
 docs/TUTORIAL.md          Full step-by-step guide
+docs/SPEEDUPS.md          Measured speedups, model decisions, and deploy scripts
+docs/speedup_research.md  Source research for the speedups work
 ```
 
 The Sovereign agent keeps the full conversation in context, so follow-ups like "do that" or "what is my favorite color?" resolve against earlier turns. It can list, read, and search documents; run a long map/merge job; write or edit versioned files under the Sovereign AI folder (no shell); search the web; generate an image; and build, check, and fix a glossary or term list. After it drafts a list or summary it can verify against the source and correct itself, up to a small step cap. If Open WebUI Memory is enabled, lasting facts are injected into the assistant's context.
@@ -88,7 +95,7 @@ The Sovereign agent keeps the full conversation in context, so follow-ups like "
 
 ## License
 
-MIT. See [LICENSE](LICENSE). ComfyUI, Ollama, Open WebUI, Docling, and the model weights have their own licenses.
+MIT. See [LICENSE](LICENSE). llama.cpp, ComfyUI, Ollama, Open WebUI, Docling, and the model weights have their own licenses.
 
 
 ## Speedups
