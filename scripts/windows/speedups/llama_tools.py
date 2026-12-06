@@ -179,7 +179,8 @@ def _min_free(vram_used, baseline) -> int | None:
 def cmd_mtp(a) -> int:
     unload_ollama()
     baseline, _ = gpu_mib()
-    base = ["-m", a.model, "-ngl", "999", "-fa", "on", "-c", str(a.ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1"]
+    # --no-mmap: weights are read once and live in VRAM, so the 14 GB file is not kept mapped in system RAM.
+    base = ["-m", a.model, "-ngl", "999", "-fa", "on", "-c", str(a.ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1", "--no-mmap"]
     if a.mmproj:
         base += ["--mmproj", a.mmproj, "--no-mmproj-offload"]  # projector on CPU so the 14.4 GB model stays fully on GPU
     configs = [("no-draft", [])] + [(f"mtp-n{n}", ["-md", a.draft, "--spec-type", "draft-mtp", "--spec-draft-n-max", str(n)]) for n in (1, 2, 3)]
@@ -224,7 +225,7 @@ def lightning_args(model: str, ctx: int, n_cpu_moe: int) -> list[str]:
 
 
 def mtp_args(model: str, draft: str, mmproj: str | None, ctx: int, n_max: int) -> list[str]:
-    args = ["-m", model, "-ngl", "999", "-fa", "on", "-c", str(ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1"]
+    args = ["-m", model, "-ngl", "999", "-fa", "on", "-c", str(ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1", "--no-mmap"]
     if mmproj:
         args += ["--mmproj", mmproj, "--no-mmproj-offload"]
     return args + ["-md", draft, "--spec-type", "draft-mtp", "--spec-draft-n-max", str(n_max)]

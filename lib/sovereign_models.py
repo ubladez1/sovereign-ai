@@ -35,6 +35,8 @@ DEFAULTS: dict[str, Any] = {
     "num_ctx": 16384,
     # Backends: "ollama" or "llama_server:<profile>" (profiles live in llama_profiles.json)
     "backend_main": "ollama",
+    "keep_alive": "5m",  # how long Ollama models and resident llama-server profiles stay loaded after the last turn
+    "fallback_main": "",  # Ollama tag used when the main model's llama-server can't start ("" = same tag as main)
     "backend_lightning": "ollama",
 }
 
@@ -98,6 +100,19 @@ def vision_model() -> str:
 
 def agent_model() -> str:
     return str(get("agent") or get("main"))
+
+
+def keep_alive() -> str:
+    return str(get("keep_alive") or "5m")
+
+
+def keep_alive_seconds() -> int:
+    v = keep_alive().strip().lower()
+    mult = {"s": 1, "m": 60, "h": 3600}
+    try:
+        return int(float(v[:-1]) * mult[v[-1]]) if v[-1] in mult else int(float(v))
+    except (ValueError, IndexError):
+        return 300
 
 
 def num_ctx() -> int:

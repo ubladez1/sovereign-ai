@@ -71,7 +71,7 @@ LIB_FILES = [
 
 OLLAMA_USER_VARS = {
     "OLLAMA_MAX_LOADED_MODELS": "2",
-    "OLLAMA_KEEP_ALIVE": "30m",
+    "OLLAMA_KEEP_ALIVE": "5m",
     "OLLAMA_FLASH_ATTENTION": "1",
     "OLLAMA_KV_CACHE_TYPE": "q8_0",
     "OLLAMA_NUM_PARALLEL": "1",
@@ -529,7 +529,7 @@ def stage_ollama_tune(rep: dict, force: bool = False) -> dict:
     # Start with vars in-process
     start_ps = f"""
 $env:OLLAMA_MAX_LOADED_MODELS='2'
-$env:OLLAMA_KEEP_ALIVE='30m'
+$env:OLLAMA_KEEP_ALIVE='5m'
 $env:OLLAMA_FLASH_ATTENTION='1'
 $env:OLLAMA_KV_CACHE_TYPE='q8_0'
 $env:OLLAMA_NUM_PARALLEL='1'

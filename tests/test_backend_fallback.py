@@ -40,3 +40,22 @@ def test_falls_back_to_ollama_and_cools_down(monkeypatch, tmp_path):
     lb.chat("gemma4:26b", [{"role": "user", "content": "again"}])
     assert calls["ensure"] == 1 and calls["ollama"] == 2  # second turn skips the doomed load
     assert "VRAM" in (tmp_path / "fallback.log").read_text()
+
+
+def test_fallback_uses_lighter_ollama_model(monkeypatch, tmp_path):
+    calls = _setup(monkeypatch, tmp_path, fail=True)
+    seen = []
+    orig = lb._http
+
+    def http(method, url, data=None, timeout=600):
+        if url.endswith("/api/tags"):
+            return {"models": [{"name": "gemma4:26b"}, {"name": "gemma4:26b-a4b-it-qat"}]}
+        if url.endswith("/api/chat"):
+            seen.append(data["model"])
+        return orig(method, url, data, timeout)
+
+    monkeypatch.setattr(lb, "_http", http)
+    monkeypatch.setattr(lb.models, "main_model", lambda: "gemma4:26b")
+    monkeypatch.setattr(lb.models, "get", lambda k: "gemma4:26b-a4b-it-qat" if k == "fallback_main" else None)
+    lb.chat("gemma4:26b", [{"role": "user", "content": "hi"}])
+    assert seen == ["gemma4:26b-a4b-it-qat"]

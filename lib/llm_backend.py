@@ -254,6 +254,9 @@ _state = _sys.modules.setdefault("_sovereign_llm_backend_state", _types.ModuleTy
 if not hasattr(_state, "down_until"):
     _state.down_until = {}
     _state.last_fallback = {}
+if not hasattr(_state, "last_used"):
+    _state.last_used = {}
+    _state.reaper = None
 _down_until: dict[str, float] = _state.down_until
 last_fallback: dict[str, str] = _state.last_fallback
 
@@ -266,18 +269,43 @@ def _ollama_has(model: str) -> bool:
     return model in names or f"{model}:latest" in names
 
 
+def _reap_idle() -> None:
+    """Stop resident llama-server profiles after keep_alive of no use (like Ollama's keep_alive)."""
+    import threading
+
+    def loop():
+        while True:
+            time.sleep(30)
+            try:
+                limit = models.keep_alive_seconds()
+                for name, t in list(_state.last_used.items()):
+                    if time.time() - t > limit:
+                        _state.last_used.pop(name, None)
+                        stop_profile(name)
+            except Exception:
+                pass
+
+    if _state.reaper is None or not _state.reaper.is_alive():
+        _state.reaper = threading.Thread(target=loop, name="llama-server-reaper", daemon=True)
+        _state.reaper.start()
+
+
 def _llama_chat(profile: str, messages, tools, temperature, timeout, options) -> dict[str, Any]:
+    _state.last_used[profile] = time.time()
+    _reap_idle()
     port = ensure_profile(profile, timeout_s=150)
     payload: dict[str, Any] = {"messages": to_openai_messages(messages), "temperature": temperature, "stream": False}
     if tools:
         payload["tools"] = tools
     if options and options.get("num_predict"):
         payload["max_tokens"] = int(options["num_predict"])
-    return from_openai_response(_http("POST", f"http://127.0.0.1:{port}/v1/chat/completions", payload, timeout=timeout))
+    out = from_openai_response(_http("POST", f"http://127.0.0.1:{port}/v1/chat/completions", payload, timeout=timeout))
+    _state.last_used[profile] = time.time()
+    return out
 
 
 def chat(model: str, messages: list[dict[str, Any]], tools: list | None = None, *, temperature: float = 0.2,
-         keep_alive: str = "30m", timeout: int = 600, options: dict | None = None) -> dict[str, Any]:
+         keep_alive: str | None = None, timeout: int = 600, options: dict | None = None) -> dict[str, Any]:
     """One non-streaming chat turn. Returns an Ollama-shaped dict.
 
     A model routed to llama-server falls back to the same Ollama tag when the server cannot start
@@ -294,11 +322,15 @@ def chat(model: str, messages: list[dict[str, Any]], tools: list | None = None, 
                 last_fallback[profile] = f"{time.strftime('%H:%M:%S')} {type(e).__name__}: {e}"
                 stop_profile(profile)  # free whatever it grabbed
                 _log_fallback(profile, model, e)
-        if not _ollama_has(model):
+        fb = str(models.get("fallback_main") or "") if model == models.main_model() else ""
+        if fb and _ollama_has(fb):
+            model = fb
+        elif not _ollama_has(model):
             raise RuntimeError(f"llama-server '{profile}' is unavailable and Ollama has no '{model}' to fall back to: {last_fallback.get(profile)}")
     opts = {"temperature": temperature, "num_ctx": models.num_ctx()}
     opts.update(options or {})
-    payload = {"model": model, "messages": messages, "stream": False, "think": False, "keep_alive": keep_alive, "options": opts}
+    payload = {"model": model, "messages": messages, "stream": False, "think": False,
+               "keep_alive": keep_alive or models.keep_alive(), "options": opts}
     if tools:
         payload["tools"] = tools
     try:

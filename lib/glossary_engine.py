@@ -27,6 +27,12 @@ except Exception:  # standalone use without the config module
     _models = None
     MODEL_FAST = "nemotron-3.5-bolt:e4b"
     MODEL_MAIN = "gemma4:26b"
+
+
+def _keep_alive() -> str:
+    return _models.keep_alive() if _models is not None else "5m"
+
+
 CHUNK_WORDS = 3500
 OVERLAP_WORDS = 200
 PARALLEL = 1
@@ -273,7 +279,7 @@ def ollama_generate(
         "prompt": prompt,
         "stream": False,
         "think": False,
-        "keep_alive": "30m",
+        "keep_alive": _keep_alive(),
         "options": options,
     }
     body = json.dumps(payload).encode("utf-8")

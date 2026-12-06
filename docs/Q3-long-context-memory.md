@@ -275,7 +275,7 @@ Verified against [docs.openwebui.com RAG](https://docs.openwebui.com/features/ch
 - Reranker must be a **Hugging Face id or local path**. An Ollama tag will not load. On load failure, OWUI **turns Hybrid Search off** and logs `Error loading reranking model:`.
 - Hybrid errors fall back to vector search; the message is DEBUG-only (`Hybrid search failed, falling back to vector search:`). Set `GLOBAL_LOG_LEVEL=DEBUG` once after enabling hybrid.
 - Changing chunk size/overlap requires **reindex**.
-- Ollama embeddings + `gemma4:26b` on one GPU: the embed model is tiny, but a cold load still evicts. `OLLAMA_MAX_LOADED_MODELS=2` and `OLLAMA_KEEP_ALIVE=30m` (already set) keep both resident if they fit; nomic is ~274 MB — they should.
+- Ollama embeddings + `gemma4:26b` on one GPU: the embed model is tiny, but a cold load still evicts. `OLLAMA_MAX_LOADED_MODELS=2` and `OLLAMA_KEEP_ALIVE=5m` keeps both resident while you chat, then frees RAM; nomic is ~274 MB — they should.
 
 ### Full Context vs Knowledge vs Native tools
 
@@ -382,7 +382,7 @@ Keep `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0` — that is the 
 ```powershell
 [Environment]::SetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH','16384','User')
 [Environment]::SetEnvironmentVariable('OLLAMA_MAX_LOADED_MODELS','2','User')
-[Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE','30m','User')
+[Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE','5m','User')
 [Environment]::SetEnvironmentVariable('OLLAMA_FLASH_ATTENTION','1','User')
 [Environment]::SetEnvironmentVariable('OLLAMA_KV_CACHE_TYPE','q8_0','User')
 [Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','1','User')

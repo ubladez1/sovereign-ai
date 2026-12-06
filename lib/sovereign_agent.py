@@ -268,7 +268,7 @@ def _ollama_chat(model: str, messages: list[dict], tools: list | None, timeout: 
     last_err: Exception | None = None
     for attempt in range(1, 5):
         try:
-            return llm_backend.chat(model, messages, tools, temperature=0.2, keep_alive="30m", timeout=timeout)
+            return llm_backend.chat(model, messages, tools, temperature=0.2, keep_alive=models.keep_alive(), timeout=timeout)
         except Exception as e:
             last_err = e
             if attempt >= 4:
