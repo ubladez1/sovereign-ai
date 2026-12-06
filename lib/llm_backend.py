@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -300,7 +301,13 @@ def chat(model: str, messages: list[dict[str, Any]], tools: list | None = None, 
     payload = {"model": model, "messages": messages, "stream": False, "think": False, "keep_alive": keep_alive, "options": opts}
     if tools:
         payload["tools"] = tools
-    data = _http("POST", f"{_ollama_url()}/api/chat", payload, timeout=timeout)
+    try:
+        data = _http("POST", f"{_ollama_url()}/api/chat", payload, timeout=timeout)
+    except urllib.error.HTTPError as e:  # Ollama can 500 once while it reloads after a llama-server fallback
+        if e.code < 500:
+            raise
+        time.sleep(3)
+        data = _http("POST", f"{_ollama_url()}/api/chat", payload, timeout=timeout)
     if data.get("error"):
         raise RuntimeError(data["error"])
     return data
