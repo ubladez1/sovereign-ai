@@ -119,7 +119,7 @@ def cmd_blob(a) -> int:
     # stdin closed + timeout: if the server is down, the ollama CLI launches the tray app, which inherits our pipes.
     try:
         out = subprocess.run(["ollama", "show", "--modelfile", a.model], capture_output=True, text=True,
-                             stdin=subprocess.DEVNULL, timeout=60).stdout
+                             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60).stdout or ""
     except subprocess.TimeoutExpired:
         print("", end="")
         return 1
