@@ -4,7 +4,7 @@
   python router_eval.py export  [--db webui.db] [--out labels.jsonl] [--limit 400]
       -> one row per user turn with "route": "" and a rules "suggested" route. Fill "route"
          with one of: chat quick web agent image files summary glossary check vision
-  python router_eval.py eval --labels labels.jsonl [--bolt] [--threshold 0.55]
+  python router_eval.py eval --labels labels.jsonl [--bolt] [--threshold 0.55] [--test heldout.jsonl]
       -> accuracy, confusion, and how often each system routed away from chat.
          Split by conversation (every 5th conversation is the test set).
   python router_eval.py install --labels labels.jsonl
@@ -56,11 +56,35 @@ def _ordered_messages(chat: dict) -> list[dict]:
     return chat.get("messages") or []
 
 
+def _chat_message_rows(con: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Open WebUI 0.13+ keeps messages in the chat_message table, not in chat.chat JSON."""
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(chat_message)")}
+    except sqlite3.Error:
+        return {}
+    if not {"chat_id", "role", "content", "parent_id"} <= cols:
+        return {}
+    by_chat: dict[str, list[dict]] = {}
+    for cid, mid, role, content, parent, files, created in con.execute(
+            "SELECT chat_id, id, role, content, parent_id, files, created_at FROM chat_message ORDER BY created_at"):
+        try:
+            content = json.loads(content) if isinstance(content, str) and content[:1] in "[{\"" else content
+        except ValueError:
+            pass
+        try:
+            files = json.loads(files) if isinstance(files, str) else (files or [])
+        except ValueError:
+            files = []
+        by_chat.setdefault(cid, []).append({"id": mid, "role": role, "content": content, "parentId": parent, "files": files or []})
+    return by_chat
+
+
 def export(db: Path, out: Path, limit: int) -> int:
     import intent_router as ir
 
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     rows = con.execute("SELECT id, chat FROM chat ORDER BY updated_at DESC").fetchall()
+    table_msgs = _chat_message_rows(con)
     con.close()
     out.parent.mkdir(parents=True, exist_ok=True)
     n = 0
@@ -71,7 +95,8 @@ def export(db: Path, out: Path, limit: int) -> int:
             except Exception:
                 continue
             prev = ""
-            for m in _ordered_messages(chat or {}):
+            msgs = _ordered_messages(chat or {}) or table_msgs.get(cid, [])
+            for m in msgs:
                 if m.get("role") != "user":
                     continue
                 text = _text(m.get("content")).strip()
@@ -103,13 +128,16 @@ def _is_test(conv: str) -> bool:
     return int(hashlib.md5(str(conv).encode()).hexdigest(), 16) % 5 == 0
 
 
-def evaluate(path: Path, use_bolt: bool, threshold: float | None) -> int:
+def evaluate(path: Path, use_bolt: bool, threshold: float | None, test_path: Path | None = None) -> int:
     import intent_router as ir
     import route_knn
 
     rows = _rows(path)
-    test = [r for r in rows if _is_test(r.get("conv", ""))]
-    train = [r for r in rows if not _is_test(r.get("conv", ""))]
+    if test_path:  # held-out set: train on every row of --labels, score on --test
+        test, train = _rows(test_path), rows
+    else:
+        test = [r for r in rows if _is_test(r.get("conv", ""))]
+        train = [r for r in rows if not _is_test(r.get("conv", ""))]
     if not test:
         print("Need labeled rows from more conversations (no test split).")
         return 2
@@ -148,7 +176,7 @@ def evaluate(path: Path, use_bolt: bool, threshold: float | None) -> int:
                 times["bolt_ms"] += (time.perf_counter() - t0) * 1000
             systems["rules+bolt"].append(b)
     gold = [r["route"] for r in test]
-    print(f"labeled {len(rows)}; train {len(train)} + seed {len(seed)}; test {len(test)} (split by conversation)")
+    print(f"labeled {len(rows)}; train {len(train)} + seed {len(seed)}; test {len(test)} ({'held-out file' if test_path else 'split by conversation'})")
     for name, pred in systems.items():
         acc = sum(p == g for p, g in zip(pred, gold)) / len(gold)
         conf = Counter((g, p) for p, g in zip(pred, gold) if p != g).most_common(5)
@@ -181,13 +209,14 @@ def main() -> int:
     v.add_argument("--labels", default=str(OUT / "labels.jsonl"))
     v.add_argument("--bolt", action="store_true", help="also time and score Bolt (loads Bolt; evicts Gemma)")
     v.add_argument("--threshold", type=float)
+    v.add_argument("--test", help="score on this labeled file instead of a split of --labels")
     i = sub.add_parser("install")
     i.add_argument("--labels", default=str(OUT / "labels.jsonl"))
     a = ap.parse_args()
     if a.cmd == "export":
         return export(Path(a.db), Path(a.out), a.limit)
     if a.cmd == "eval":
-        return evaluate(Path(a.labels), a.bolt, a.threshold)
+        return evaluate(Path(a.labels), a.bolt, a.threshold, Path(a.test) if a.test else None)
     return install(Path(a.labels))
 
 

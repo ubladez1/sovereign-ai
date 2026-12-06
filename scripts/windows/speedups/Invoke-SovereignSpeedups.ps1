@@ -192,8 +192,11 @@ function Step-Router {
         return
     }
     $n = @(Get-Content $labels | Where-Object { $_ -match '"route": "(chat|quick|web|agent|image|files|summary|glossary|check|vision)"' }).Count
-    if ($n -lt 50) { Write-Human "Only $n labeled turns in $labels. Label more (200+ is the target), then rerun -Step Router."; return }
-    Invoke-Py 'router_eval.py' @('eval', '--labels', $labels, '--bolt') @('sentence-transformers') | Tee-Object -FilePath (Join-Path $script:Work 'router\eval.txt')
+    if ($n -lt 50 -and -not (Test-Path (Join-Path $script:Work 'router\heldout.jsonl'))) { Write-Human "Only $n labeled turns in $labels. Label more (200+ is the target), then rerun -Step Router."; return }
+    $evalArgs = @('eval', '--labels', $labels, '--bolt')
+    $heldout = Join-Path $script:Work 'router\heldout.jsonl'
+    if (Test-Path $heldout) { $evalArgs += @('--test', $heldout) }
+    Invoke-Py 'router_eval.py' $evalArgs @('sentence-transformers') | Tee-Object -FilePath (Join-Path $script:Work 'router\eval.txt')
     Invoke-Py 'router_eval.py' @('install', '--labels', $labels)
 }
 
