@@ -60,3 +60,35 @@ When the GPU is busy (MATLAB, ComfyUI, games), install the opt-in pieces without
 Profiles written this way carry `"provisional": true` and are never enabled. Later, on a quiet GPU, run
 `-Step KvAB`, `-Step ABModels`, `-Step Lightning`, `-Step Mtp`, then `-Step After`, and add `-Enable` to
 Lightning or Mtp only if it wins.
+
+## Results on the reference PC (RTX 5080 16 GB, 32 GB RAM, Ollama 0.40.21)
+
+| Model | before tok/s | after tok/s | before warm-up s | after warm-up s |
+|---|---|---|---|---|
+| gemma4:26b (Ollama) | 83.7 | 129.0 | 173.3 | 20.6 |
+| nemotron-3.5-lightning (Ollama) | 71.1 | 79.3 | 84.6 | 23.1 |
+| nemotron-3.5-bolt:e4b (Ollama) | 227.0 | 340.5 | 40.7 | 10.0 |
+| gemma4 QAT + MTP n=3 (llama-server) | - | 215.6 | - | ~20 |
+
+"Before" ran with the Ollama app's 262144-token context slider; "after" is 16384 with q8_0 KV cache.
+
+| Decision | Measured | Result |
+|---|---|---|
+| KV cache q8_0 vs f16 | 129.8 vs 125.4 tok/s | q8_0 kept |
+| Gemma QAT on Ollama | 84.9% on GPU at 16k | not the main model; used as the fallback |
+| Gemma QAT + MTP on llama-server | no-draft 169.8, n1 188.0, n2 210.3, n3 224.7 tok/s (acceptance 0.70 at n3), 15.7 GB VRAM | **enabled** as `backend_main`, `--no-mmap` |
+| Lightning on llama-server | best `--n-cpu-moe 32` = 61.0 tok/s vs 79.3 on Ollama | off (opt-in profile kept) |
+| muse-glimmer | 16.7 tok/s, all smoke tests pass | off |
+| gpt-oss:20b | 139.5 tok/s, 5/5 agent tests, text only | off (opt-in: `agent=gpt-oss:20b`) |
+| Router (205-turn held-out set) | rules 80.0%, rules+Bolt 82.9% at 1.4 s/turn, rules+kNN 85.4% at 64 ms/turn | kNN on |
+
+### Fallback when the GPU is busy
+
+`llm_backend.chat` checks free VRAM before starting a llama-server profile (`min_free_mib`, 15000 for
+Gemma + MTP). If another app holds VRAM, the server fails to start, or it errors, the turn goes to Ollama
+instead (`fallback_main`, default the same tag; the reference PC uses `gemma4:26b-a4b-it-qat`) and
+llama-server is skipped for 10 minutes. Failures are logged to `<open-webui-data>\lib\.llama\fallback.log`.
+
+`keep_alive` (default `5m`, also `OLLAMA_KEEP_ALIVE`) applies to Ollama models and to resident
+llama-server profiles, which are stopped after that long without a turn. Image generation stops any
+resident llama-server first so FLUX gets the GPU.
