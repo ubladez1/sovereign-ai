@@ -1,4 +1,9 @@
-"""Classify a user turn and pick bolt, gemma, or lightning."""
+"""Classify a user turn: rules, then CPU embedding kNN, then default `chat`.
+
+Bolt is only asked to classify when it is already loaded in Ollama (/api/ps), so a
+text turn never evicts Gemma. If the kNN encoder cannot load, the old behaviour
+(rules, then Bolt, then fallback) is kept.
+"""
 
 from __future__ import annotations
 
@@ -6,36 +11,29 @@ import re
 from typing import Any, Optional
 
 import glossary_engine as ge
+import sovereign_models as models
 
-BOLT = "nemotron-3.5-bolt:e4b"
-GEMMA = "gemma4:26b"
-LIGHTNING = "nemotron-3.5-lightning:latest"
+BOLT = models.bolt_model()
+GEMMA = models.main_model()
+LIGHTNING = models.lightning_model()
 
-# glossary / summary / check / vision / web / files / agent / quick / chat
-ROUTE_MODELS = {
-    "glossary": GEMMA,
-    "summary": GEMMA,
-    "check": GEMMA,
-    "files": GEMMA,       # document questions
-    "chat": GEMMA,        # main conversation
-    "web": GEMMA,         # synthesize search with sources
-    "vision": BOLT,
-    "quick": BOLT,
-    "route": BOLT,
-    "agent": LIGHTNING,
-    "image": None,
-}
+ROUTES = ("glossary", "summary", "check", "vision", "web", "files", "agent", "image", "quick", "chat")
+
+# Which model answers each route (live values come from sovereign_models).
+ROUTE_MODELS = {r: models.model_for_route(r) for r in ROUTES}
+ROUTE_MODELS["image"] = None
+ROUTE_MODELS["route"] = BOLT
 
 ROUTE_LABELS = {
-    "glossary": "Long-document glossary (Gemma 4 26B)",
-    "summary": "Long-document summary (Gemma 4 26B)",
-    "check": "Long-document check (Gemma 4 26B)",
-    "files": "Document question (Gemma 4 26B)",
-    "chat": "Main chat (Gemma 4 26B)",
-    "web": "Web search + answer (Gemma 4 26B)",
-    "vision": "Image (Bolt e4b)",
-    "quick": "Quick reply (Bolt e4b)",
-    "agent": "Multi-step reasoning (Lightning)",
+    "glossary": "Long-document glossary",
+    "summary": "Long-document summary",
+    "check": "Long-document check",
+    "files": "Document question",
+    "chat": "Main chat",
+    "web": "Web search + answer",
+    "vision": "Image question",
+    "quick": "Quick reply",
+    "agent": "Multi-step reasoning",
     "image": "Image generation (FLUX.1 schnell)",
 }
 
@@ -176,7 +174,7 @@ def bolt_classify(
     if has_images:
         attach = (attach + "; image(s) attached").strip("; ")
     raw = ge.ollama_generate(
-        BOLT,
+        models.bolt_model(),
         CLASSIFY_PROMPT.format(
             message=message or "(empty)",
             attachments=attach or "none",
@@ -193,16 +191,21 @@ def bolt_classify(
     return "chat"
 
 
-def classify(
-    message: str,
-    docs: list[dict],
-    has_images: bool,
-    recent_context: str = "",
-    previous_user: str = "",
-) -> tuple[str, str]:
-    ruled = rule_route(message, docs, has_images, previous_user=previous_user)
-    if ruled:
-        return ruled, "rules"
+def bolt_loaded() -> bool:
+    """True only if Bolt is already resident in Ollama (so asking it costs no swap)."""
+    try:
+        import llm_backend
+
+        bolt = models.bolt_model()
+        names = llm_backend.loaded_ollama_models()
+        if ":" not in bolt:
+            bolt += ":latest"
+        return bolt in names
+    except Exception:
+        return False
+
+
+def _legacy_classify(message, docs, has_images, recent_context) -> tuple[str, str]:
     try:
         route = bolt_classify(message, docs, has_images, recent_context=recent_context)
         return route, "bolt"
@@ -212,6 +215,56 @@ def classify(
         if docs:
             return "files", "fallback"
         return "chat", "fallback"
+
+
+def knn_route(message: str, docs: list[dict], has_images: bool, previous_user: str = "") -> tuple[Optional[str], float, bool]:
+    """Return (route or None, confidence, encoder_available)."""
+    try:
+        import route_knn
+        from doc_files import is_large
+
+        router = route_knn.get_router()
+        if not router.available:
+            return None, 0.0, False
+        text = message or ""
+        if previous_user and is_followup(text):
+            text = previous_user + "\n" + text
+        allowed = router.allowed(bool(docs), any(is_large(d) for d in docs), has_images)
+        route, conf = router.predict(text, allowed)
+        return route, conf, True
+    except Exception:
+        return None, 0.0, False
+
+
+def classify(
+    message: str,
+    docs: list[dict],
+    has_images: bool,
+    recent_context: str = "",
+    previous_user: str = "",
+) -> tuple[str, str]:
+    """Return (route, how). how is rules | knn:<score> | bolt | default | fallback."""
+    ruled = rule_route(message, docs, has_images, previous_user=previous_user)
+    if ruled:
+        return ruled, "rules"
+    if str(models.get("router_mode")) == "bolt":
+        return _legacy_classify(message, docs, has_images, recent_context)
+    route, conf, available = knn_route(message, docs, has_images, previous_user)
+    if not available:
+        # Encoder failed to load: keep the old behaviour.
+        return _legacy_classify(message, docs, has_images, recent_context)
+    if route:
+        return route, f"knn:{conf:.2f}"
+    if has_images:
+        return "vision", "default"
+    if bolt_loaded():
+        try:
+            return bolt_classify(message, docs, has_images, recent_context=recent_context), "bolt"
+        except Exception:
+            pass
+    if docs:
+        return "files", "default"
+    return "chat", "default"
 
 
 def web_search(query: str, max_results: int = 5) -> list[dict[str, str]]:

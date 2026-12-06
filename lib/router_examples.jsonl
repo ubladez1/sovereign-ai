@@ -1,0 +1,105 @@
+{"text": "Hello, how have you been?", "route": "chat"}
+{"text": "Can you help me write a cover letter for a lab assistant job?", "route": "chat"}
+{"text": "I'm feeling stuck on my thesis, any advice?", "route": "chat"}
+{"text": "Rewrite this paragraph so it sounds more professional", "route": "chat"}
+{"text": "Tell me a joke about robots", "route": "chat"}
+{"text": "Thanks, that was helpful", "route": "chat"}
+{"text": "Let's brainstorm names for my new project", "route": "chat"}
+{"text": "Explain how neural networks learn, in plain words", "route": "chat"}
+{"text": "What do you think about remote work versus office work?", "route": "chat"}
+{"text": "Write a short poem about autumn in Chicago", "route": "chat"}
+{"text": "Help me reply politely to my professor's email", "route": "chat"}
+{"text": "Can you make this sound friendlier", "route": "chat"}
+{"text": "I want to talk through a decision I need to make", "route": "chat"}
+{"text": "Give me feedback on my essay intro", "route": "chat"}
+{"text": "Translate this sentence into Spanish: I'll be late today", "route": "chat"}
+{"text": "What is the capital of Australia?", "route": "quick"}
+{"text": "How many ounces in a pound?", "route": "quick"}
+{"text": "Who wrote Pride and Prejudice?", "route": "quick"}
+{"text": "What is 15 percent of 80?", "route": "quick"}
+{"text": "When did World War II end?", "route": "quick"}
+{"text": "Define photosynthesis", "route": "quick"}
+{"text": "How many bytes in a kilobyte?", "route": "quick"}
+{"text": "What's the boiling point of water in Fahrenheit?", "route": "quick"}
+{"text": "Is a tomato a fruit?", "route": "quick"}
+{"text": "What does CPU stand for?", "route": "quick"}
+{"text": "How far is the moon from Earth?", "route": "quick"}
+{"text": "Convert 10 kilometers to miles", "route": "quick"}
+{"text": "What's the latest news on the Mars mission?", "route": "web"}
+{"text": "Look up the current price of Nvidia stock", "route": "web"}
+{"text": "Who won the game last night?", "route": "web"}
+{"text": "What is the weather this weekend in Chicago?", "route": "web"}
+{"text": "Search online for reviews of the RTX 5080", "route": "web"}
+{"text": "Find the newest Ollama release notes", "route": "web"}
+{"text": "What are today's top headlines?", "route": "web"}
+{"text": "Is the highway closed right now?", "route": "web"}
+{"text": "Check what time the store closes tonight", "route": "web"}
+{"text": "What happened in the election results this week?", "route": "web"}
+{"text": "Find recent papers on speculative decoding", "route": "web"}
+{"text": "Who is the current CEO of Intel?", "route": "web"}
+{"text": "Make a step-by-step plan to organize my research notes into chapters", "route": "agent"}
+{"text": "Research three options, compare them, then write a report to a file", "route": "agent"}
+{"text": "Break this project down into tasks and draft a schedule", "route": "agent"}
+{"text": "Work through this proof carefully and check each step", "route": "agent"}
+{"text": "Plan a study schedule for my exams and save it as a document", "route": "agent"}
+{"text": "Go through my files, find the experiment results, and summarize them in a table", "route": "agent"}
+{"text": "Figure out why my script fails and propose a fix with reasoning", "route": "agent"}
+{"text": "Create a multi-step workflow to clean and analyze this dataset", "route": "agent"}
+{"text": "Reason carefully about the trade-offs and give me a decision matrix", "route": "agent"}
+{"text": "Draft an outline, then expand each section into a full report", "route": "agent"}
+{"text": "Investigate these error logs and tell me the root cause", "route": "agent"}
+{"text": "Write a plan, execute it with your tools, and save the results", "route": "agent"}
+{"text": "Draw a red sailboat at dusk", "route": "image"}
+{"text": "Generate an image of a cozy cabin in the snow", "route": "image"}
+{"text": "Make me a picture of a cat wearing a space helmet", "route": "image"}
+{"text": "Create a logo idea for a coffee shop called Ember", "route": "image"}
+{"text": "Paint a watercolor of the Chicago skyline", "route": "image"}
+{"text": "Sketch a dragon curled around a tower", "route": "image"}
+{"text": "Design a poster image for a jazz night", "route": "image"}
+{"text": "Render a photo-realistic red sports car", "route": "image"}
+{"text": "Show me an illustration of a medieval market", "route": "image"}
+{"text": "Create artwork of a lighthouse in a storm", "route": "image"}
+{"text": "What does this file say about the budget?", "route": "files"}
+{"text": "Summarize the notes I attached", "route": "files"}
+{"text": "Find the deadline mentioned in this document", "route": "files"}
+{"text": "What are the main points in this PDF?", "route": "files"}
+{"text": "Does the attached contract mention termination?", "route": "files"}
+{"text": "Pull out the action items from this file", "route": "files"}
+{"text": "Answer using the uploaded document", "route": "files"}
+{"text": "What's on page 3 of the attachment?", "route": "files"}
+{"text": "List the names mentioned in this file", "route": "files"}
+{"text": "Explain the table in the attached spreadsheet", "route": "files"}
+{"text": "Summarize this whole book", "route": "summary"}
+{"text": "Give me a chapter-by-chapter overview of this novel", "route": "summary"}
+{"text": "TL;DR of this long report", "route": "summary"}
+{"text": "Write a summary of the entire document", "route": "summary"}
+{"text": "Make an executive summary of this 200 page file", "route": "summary"}
+{"text": "Overview of the full manuscript please", "route": "summary"}
+{"text": "Condense this long paper into two pages", "route": "summary"}
+{"text": "What happens in this book overall?", "route": "summary"}
+{"text": "Build a glossary of this novel", "route": "glossary"}
+{"text": "Make a list of all the terms and names in this book", "route": "glossary"}
+{"text": "Create a glossary for this textbook", "route": "glossary"}
+{"text": "Extract every character and place name with definitions", "route": "glossary"}
+{"text": "Generate a term list from this long document", "route": "glossary"}
+{"text": "Define the key terms used throughout this book", "route": "glossary"}
+{"text": "Index of names in this manuscript", "route": "glossary"}
+{"text": "Make a glossary of the jargon in this report", "route": "glossary"}
+{"text": "Check this glossary against the book", "route": "check"}
+{"text": "Are these definitions accurate according to the document?", "route": "check"}
+{"text": "Verify my notes against the source text", "route": "check"}
+{"text": "Compare my summary with the original and flag errors", "route": "check"}
+{"text": "Is everything in this glossary supported by the book?", "route": "check"}
+{"text": "Fact-check these notes against the attached document", "route": "check"}
+{"text": "Find mistakes in my glossary using the book", "route": "check"}
+{"text": "Fix the glossary entries that the book does not support", "route": "check"}
+{"text": "What is in this picture?", "route": "vision"}
+{"text": "Describe this image", "route": "vision"}
+{"text": "Read the text in this screenshot", "route": "vision"}
+{"text": "What kind of plant is this?", "route": "vision"}
+{"text": "What's wrong with this circuit in the photo?", "route": "vision"}
+{"text": "Explain this chart image", "route": "vision"}
+{"text": "Is this mole something to worry about? (photo attached)", "route": "vision"}
+{"text": "Transcribe the handwriting in this photo", "route": "vision"}
+{"text": "What breed is this dog?", "route": "vision"}
+{"text": "What does this error screenshot mean?", "route": "vision"}

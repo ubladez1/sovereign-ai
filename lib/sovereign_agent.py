@@ -12,15 +12,19 @@ from typing import Any, Callable
 
 import glossary_engine as ge
 import image_gen
+import llm_backend
+import sovereign_models as models
 import sovereign_paths as paths
 from intent_router import web_search as do_web_search
 
 StatusFn = Callable[[str], None]
 
-DEFAULT_AGENT_MODEL = "gemma4:26b"
-FALLBACK_AGENT_MODEL = "nemotron-3.5-lightning:latest"
+DEFAULT_AGENT_MODEL = models.main_model()
+FALLBACK_AGENT_MODEL = models.lightning_model()
 MAX_STEPS = 16
 MAX_TOOL_CHARS = 12000
+KEEP_FULL_OBSERVATIONS = 2      # newest tool results kept verbatim; older ones are masked
+MAX_REPEAT_BLOCKS = 3           # repeated identical failed calls before we force a final answer
 
 SYSTEM_PROMPT = """You are Sovereign, a local general-purpose assistant running entirely on this machine. Be honest about that: you are a local AI on the user's PC, not a cloud assistant and not a person.
 
@@ -260,30 +264,11 @@ class AgentContext:
 
 
 def _ollama_chat(model: str, messages: list[dict], tools: list | None, timeout: int = 600) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "think": False,
-        "keep_alive": "30m",
-        "options": {"temperature": 0.2},
-    }
-    if tools:
-        payload["tools"] = tools
-    req = urllib.request.Request(
-        f"{ge.OLLAMA}/api/chat",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    """One agent turn through llm_backend (Ollama, or llama-server when configured)."""
     last_err: Exception | None = None
     for attempt in range(1, 5):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode())
-            if data.get("error"):
-                raise RuntimeError(data["error"])
-            return data
+            return llm_backend.chat(model, messages, tools, temperature=0.2, keep_alive="30m", timeout=timeout)
         except Exception as e:
             last_err = e
             if attempt >= 4:
@@ -291,7 +276,7 @@ def _ollama_chat(model: str, messages: list[dict], tools: list | None, timeout: 
             wait = (5, 10, 15, 20)[attempt - 1]
             ge.log(f"  agent chat attempt {attempt} failed: {e}. Retrying in {wait}s")
             time.sleep(wait)
-    raise RuntimeError(f"Ollama chat failed: {last_err}")
+    raise RuntimeError(f"Model chat failed: {last_err}")
 
 
 def _chunks_for(ctx: AgentContext, doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -792,7 +777,48 @@ def _call_tool(ctx: AgentContext, name: str, arguments: Any) -> str:
         return result if isinstance(result, str) else json.dumps(result)
 
 
-def dispatch(ctx: AgentContext, name: str, arguments: Any) -> str:
+# Per-route tool subsets (4-7 tools each). None / unknown route = all tools.
+ROUTE_TOOLS: dict[str, list[str]] = {
+    "chat": ["list_files", "read_file", "write_file", "web_search", "generate_image"],
+    "quick": [],
+    "web": ["web_search", "read_file", "write_file", "list_files"],
+    "files": ["list_files", "read_file", "search_document", "write_file", "edit_file"],
+    "vision": ["list_files", "read_file", "write_file", "web_search", "generate_image"],
+    "image": ["generate_image", "list_files", "read_file", "write_file"],
+    "summary": ["run_long_task", "search_document", "read_file", "write_file", "list_files"],
+    "glossary": ["build_glossary", "check_glossary", "fix_glossary", "search_document", "read_file", "write_file", "list_files"],
+    "check": ["check_glossary", "fix_glossary", "build_glossary", "search_document", "read_file", "write_file", "list_files"],
+    "agent": ["list_files", "read_file", "search_document", "write_file", "edit_file", "web_search", "run_long_task"],
+}
+
+
+def tools_for_route(route: str | None) -> list[dict[str, Any]]:
+    names = ROUTE_TOOLS.get(route or "")
+    if names is None:
+        return list(TOOL_SPECS)
+    wanted = set(names)
+    return [t for t in TOOL_SPECS if t["function"]["name"] in wanted]
+
+
+FAIL_PREFIXES = ("Blocked:", "Not found:", "Unknown tool", "Invalid arguments:")
+
+
+def _failure_category(name: str, out: str) -> str | None:
+    if out.startswith("Blocked:"):
+        return "not allowed (outside the permitted folder or action)"
+    if out.startswith("Not found:"):
+        return "the file or item was not found"
+    if out.startswith("Unknown tool"):
+        return "that tool does not exist"
+    if out.startswith("Invalid arguments:"):
+        return "the arguments did not match the tool's parameters"
+    if out.startswith(f"Tool {name} failed:"):
+        return "the tool raised an error"
+    return None
+
+
+def dispatch_ex(ctx: AgentContext, name: str, arguments: Any) -> tuple[str, str | None]:
+    """Run a tool. Returns (output, failure_category or None)."""
     ctx.emit(f"Tool: {name}")
     try:
         out = _call_tool(ctx, name, arguments)
@@ -800,10 +826,61 @@ def dispatch(ctx: AgentContext, name: str, arguments: Any) -> str:
         out = f"Blocked: {e}"
     except FileNotFoundError as e:
         out = f"Not found: {e}"
+    except TypeError as e:
+        out = f"Invalid arguments: {e}"
     except Exception as e:
         out = f"Tool {name} failed: {e}\n{traceback.format_exc()[-500:]}"
     if len(out) > MAX_TOOL_CHARS:
         out = out[:MAX_TOOL_CHARS] + "\n\n[truncated]"
+    return out, _failure_category(name, out)
+
+
+def dispatch(ctx: AgentContext, name: str, arguments: Any) -> str:
+    return dispatch_ex(ctx, name, arguments)[0]
+
+
+def _parse_args(arguments: Any) -> dict[str, Any]:
+    if isinstance(arguments, dict):
+        return arguments
+    if isinstance(arguments, str):
+        try:
+            val = json.loads(arguments) if arguments.strip() else {}
+            return val if isinstance(val, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def call_key(name: str, arguments: Any) -> str:
+    """Canonical (tool, args) key so identical calls compare equal."""
+    return name + "|" + json.dumps(_parse_args(arguments), sort_keys=True, default=str)
+
+
+def abstract_error(name: str, category: str, attempts: int) -> str:
+    """Describe a failure without echoing the failed arguments (arXiv:2608.23651)."""
+    msg = f"The {name} call failed: {category}. The exact arguments are not shown."
+    if attempts > 1:
+        msg += f" This identical call has now failed {attempts} times and will not be run again."
+    msg += " Do not repeat it. Try different arguments, a different tool, or answer with what you have."
+    return msg
+
+
+def mask_observations(messages: list[dict[str, Any]], keep_last: int = KEEP_FULL_OBSERVATIONS) -> list[dict[str, Any]]:
+    """Copy of messages with all but the newest ``keep_last`` tool results masked to one line."""
+    tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    old = set(tool_idx[:-keep_last] if keep_last > 0 else tool_idx)
+    out: list[dict[str, Any]] = []
+    for i, m in enumerate(messages):
+        clean = {k: v for k, v in m.items() if not str(k).startswith("_")}
+        if i in old and not m.get("_error"):
+            content = str(m.get("content") or "")
+            if len(content) > 200:
+                step = m.get("_step", "?")
+                clean["content"] = (
+                    f"[{m.get('tool_name') or 'tool'} returned {len(content)} chars at step {step}; "
+                    "masked to save context. Call the tool again if you need it.]"
+                )
+        out.append(clean)
     return out
 
 
@@ -880,16 +957,20 @@ def run_agent(
     uploads: list[dict[str, Any]],
     *,
     root: Path | None = None,
-    model: str = DEFAULT_AGENT_MODEL,
+    model: str | None = None,
     max_steps: int = MAX_STEPS,
     on_status: StatusFn | None = None,
     parallel: int = 1,
     images: list[str] | None = None,
     history: list[dict[str, Any]] | None = None,
     memories: list[str] | str | None = None,
+    route: str | None = None,
 ) -> dict[str, Any]:
+    model = model or models.agent_model()
     ctx = AgentContext(paths.ensure_root(root), uploads, on_status=on_status, parallel=parallel)
-    ge.check_ollama([model])
+    if models.backend_for(model) == "ollama":
+        ge.check_ollama([model])
+    tools = tools_for_route(route)
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
     mem_text = memories.strip() if isinstance(memories, str) else ""
     if not mem_text and memories:
@@ -904,33 +985,89 @@ def run_agent(
     messages.extend(_history_messages(history, message, uploads, images))
     trace: list[dict[str, Any]] = []
     final = ""
+    content = ""
     used_model = model
-    for step in range(1, max_steps + 1):
-        if on_status:
-            on_status(f"Agent step {step}/{max_steps}…")
-        data = _ollama_chat(used_model, messages, TOOL_SPECS)
-        msg = data.get("message") or {}
-        calls = msg.get("tool_calls") or data.get("tool_calls") or []
-        content = (msg.get("content") or "").strip()
-        if calls:
-            messages.append(msg)
-            for call in calls:
-                fn = call.get("function") or call
-                name = fn.get("name") or ""
-                arguments = fn.get("arguments") if "arguments" in fn else call.get("arguments") or {}
-                result = dispatch(ctx, name, arguments)
-                trace.append({"step": step, "tool": name, "args": arguments, "result_head": result[:400]})
-                messages.append({"role": "tool", "tool_name": name, "content": result})
-            continue
-        if content:
-            final = content
+    failures: dict[str, int] = {}
+    successes: dict[str, int] = {}
+    repeat_blocks = 0
+    hit_cap = False
+    forced_final = False
+    try:
+        for step in range(1, max_steps + 1):
+            if on_status:
+                on_status(f"Agent step {step}/{max_steps}…")
+            wire = mask_observations(messages)
+            data = _ollama_chat(used_model, wire, tools or None)
+            msg = data.get("message") or {}
+            calls = msg.get("tool_calls") or data.get("tool_calls") or []
+            content = (msg.get("content") or "").strip()
+            if calls:
+                assistant = {"role": "assistant", "content": msg.get("content") or "", "tool_calls": []}
+                messages.append(assistant)
+                for call in calls:
+                    fn = call.get("function") or call
+                    name = fn.get("name") or ""
+                    arguments = fn.get("arguments") if "arguments" in fn else call.get("arguments") or {}
+                    key = call_key(name, arguments)
+                    prior = failures.get(key, 0)
+                    if prior >= 1:
+                        # Identical call already failed: do not run it again.
+                        failures[key] = prior + 1
+                        repeat_blocks += 1
+                        result, category = abstract_error(name, "it is identical to a call that already failed", prior + 1), "repeat"
+                        trace.append({"step": step, "tool": name, "args": "(hidden)", "result_head": result[:400], "repeated_call": True})
+                    elif successes.get(key, 0) >= 2:
+                        # Same successful call a third time: a loop, not progress.
+                        repeat_blocks += 1
+                        category = None
+                        result = (f"You already ran this exact {name} call {successes[key]} times and its result is above. "
+                                  "Do not repeat it; use the result or give your final answer.")
+                        trace.append({"step": step, "tool": name, "args": arguments, "result_head": result[:400], "repeated_call": True})
+                    else:
+                        out, category = dispatch_ex(ctx, name, arguments)
+                        if category:
+                            failures[key] = 1
+                            result = abstract_error(name, category, 1)
+                        else:
+                            successes[key] = successes.get(key, 0) + 1
+                            result = out
+                        trace.append({"step": step, "tool": name, "args": arguments if not category else "(hidden)",
+                                      "result_head": result[:400], "failed": bool(category)})
+                    # Failed calls keep the tool name but not the arguments that failed.
+                    assistant["tool_calls"].append({"function": {"name": name, "arguments": {} if category else _parse_args(arguments)}})
+                    messages.append({"role": "tool", "tool_name": name, "content": result, "_step": step, "_error": bool(category)})
+                if repeat_blocks >= MAX_REPEAT_BLOCKS:
+                    forced_final = True
+                    messages.append({"role": "user", "content": "Stop calling tools now. Give your best final answer using what you already have, and say what you could not do."})
+                    data = _ollama_chat(used_model, mask_observations(messages), None)
+                    final = ((data.get("message") or {}).get("content") or "").strip() or "(The model returned no answer.)"
+                    break
+                continue
+            if content:
+                final = content
+                break
+            # Empty content and no tool calls: nudge once, then stop
+            if step == 1:
+                messages.append({"role": "user", "content": "Please use your tools if you need them, or give your final answer."})
+                continue
+            final = content or "(The model returned no answer.)"
             break
-        # Empty content and no tool calls: nudge once, then stop
-        if step == 1:
-            messages.append({"role": "user", "content": "Please use your tools if you need them, or give your final answer."})
-            continue
-        final = content or "(The model returned no answer.)"
-        break
-    else:
-        final = (final or content or "") + f"\n\nReached the maximum of {max_steps} tool steps. Stopping."
-    return {"text": final, "trace": trace, "model": used_model, "steps": len(trace)}
+        else:
+            hit_cap = True
+            final = (final or content or "") + f"\n\nReached the maximum of {max_steps} tool steps. Stopping."
+    finally:
+        try:
+            llm_backend.finish_job(used_model)
+        except Exception:
+            pass
+    return {
+        "text": final,
+        "trace": trace,
+        "model": used_model,
+        "steps": len(trace),
+        "route": route,
+        "hit_cap": hit_cap,
+        "repeated_calls": sum(1 for t in trace if t.get("repeated_call")),
+        "failed_calls": sum(1 for t in trace if t.get("failed")),
+        "forced_final": forced_final,
+    }

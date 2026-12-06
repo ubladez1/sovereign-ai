@@ -89,3 +89,8 @@ The Sovereign agent keeps the full conversation in context, so follow-ups like "
 ## License
 
 MIT. See [LICENSE](LICENSE). ComfyUI, Ollama, Open WebUI, Docling, and the model weights have their own licenses.
+
+
+## Speedups
+
+See [docs/SPEEDUPS.md](docs/SPEEDUPS.md) for the faster router, agent loop fixes, model config, and the Windows deploy/rollback scripts.

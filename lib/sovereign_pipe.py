@@ -1,7 +1,7 @@
 """
 title: Sovereign
 author: local
-version: 2.1.0
+version: 2.2.0
 description: Default general assistant. Uses the full conversation, tools, optional user memory, web search, and image generation.
 required_open_webui_version: 0.13.0
 """
@@ -53,7 +53,7 @@ def _load_libs():
         if str(folder) not in sys.path:
             sys.path.insert(0, str(folder))
         import importlib
-        for name in ("sovereign_paths", "glossary_engine", "doc_files", "chat_history", "intent_router", "image_gen", "sovereign_agent"):
+        for name in ("sovereign_paths", "sovereign_models", "glossary_engine", "doc_files", "chat_history", "llm_backend", "route_knn", "intent_router", "image_gen", "sovereign_agent"):
             path = folder / f"{name}.py"
             if not path.exists():
                 if name in {"sovereign_agent", "chat_history"}:
@@ -180,9 +180,9 @@ class Pipe:
         )
         DATA_DIR: str = Field(default=str(DEFAULT_DATA_DIR))
         PARALLEL: int = Field(default=1)
-        AGENT_MODEL: str = Field(
-            default="gemma4:26b",
-            description="Model for the tool-using agent (gemma4:26b or nemotron-3.5-lightning:latest; both support tools)",
+        AGENT_MODEL_OVERRIDE: str = Field(
+            default="",
+            description="Leave empty to pick the model per route from sovereign_models.json. Set an Ollama tag to force one model for every route.",
         )
         MAX_STEPS: int = Field(default=16, description="Maximum tool-calling steps in one turn")
 
@@ -241,28 +241,25 @@ class Pipe:
             docs = await asyncio.to_thread(load_docs)
             images = _image_b64_list({"messages": [m for m in (body.get("messages") or []) if m.get("role") == "user"][-1:]}, __files__, doc_files)
 
-            # Quick replies stay on Bolt. Everything else uses the agent loop.
+            # Route once (rules -> CPU kNN -> chat), then dispatch on that route.
+            import sovereign_models as models
+
             route, how = await asyncio.to_thread(
                 intent.classify, message, docs, bool(images), recent, previous_user
             )
+            override = (self.valves.AGENT_MODEL_OVERRIDE or "").strip()
+            route_model = override or models.model_for_route(route, bool(images))
+            label = intent.ROUTE_LABELS.get(route, route)
+            await emit(f"Route: {label} ({how}) on {route_model}")
             if route == "quick" and not docs and not images:
-                await emit("Route: Quick reply (Bolt e4b)")
-                payload = {
-                    "model": intent.BOLT,
-                    "messages": _messages_for_chat(body, extra_system=memory_block or None, history=history, metadata=__metadata__),
-                    "stream": False,
-                    "think": False,
-                    "keep_alive": "30m",
-                    "options": {"temperature": 0.3},
-                }
-                text = ""
-                async for piece in _stream_ollama(ge.OLLAMA, payload, emit):
-                    text += piece
+                import llm_backend
+
+                msgs = _messages_for_chat(body, extra_system=memory_block or None, history=history, metadata=__metadata__)
+                data = await asyncio.to_thread(llm_backend.chat, route_model, msgs, None, temperature=0.3)
+                text = ((data.get("message") or {}).get("content") or "").strip()
                 await emit("Done (quick)", done=True)
                 yield text or "(No response from the local model.)"
                 return
-
-            await emit(f"Sovereign agent ({self.valves.AGENT_MODEL})…")
 
             def run():
                 ge.set_logger(ge.Logger(on_status=on_status))
@@ -270,13 +267,14 @@ class Pipe:
                     message,
                     docs,
                     root=root,
-                    model=self.valves.AGENT_MODEL or "gemma4:26b",
+                    model=route_model,
                     max_steps=int(self.valves.MAX_STEPS or 16),
                     on_status=on_status,
                     parallel=int(self.valves.PARALLEL or 1),
                     images=images or None,
                     history=history,
                     memories=memories,
+                    route=route,
                 )
 
             result = await asyncio.to_thread(run)

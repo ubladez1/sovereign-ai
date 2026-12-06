@@ -63,8 +63,8 @@ def _load_libs():
 class Pipe:
     class Valves(BaseModel):
         OLLAMA_URL: str = Field(default="http://localhost:11434", description="Ollama API URL")
-        FAST_MODEL: str = Field(default="nemotron-3.5-bolt:e4b", description="Fast model (unused in these modes)")
-        MAIN_MODEL: str = Field(default="gemma4:26b", description="Model for terms, summaries, and checks")
+        FAST_MODEL_OVERRIDE: str = Field(default="", description="Leave empty to use sovereign_models (Bolt). Unused in these modes.")
+        MAIN_MODEL_OVERRIDE: str = Field(default="", description="Leave empty to use sovereign_models (main Gemma) for terms, summaries, and checks")
         PARALLEL: int = Field(default=1, description="Ollama requests (1 = sequential, so KV cache stays small)")
         OUTPUT_DIR: str = Field(default=str(DEFAULT_OUT_DIR), description="Where to save outputs")
         DATA_DIR: str = Field(default=str(DEFAULT_DATA_DIR), description="Open WebUI data directory")
@@ -135,8 +135,11 @@ class Pipe:
             await emit("Loading the local document engine…")
             ge, doc_files, _lib = _load_libs()
             ge.OLLAMA = self.valves.OLLAMA_URL.rstrip("/")
-            ge.MODEL_FAST = self.valves.FAST_MODEL
-            ge.MODEL_MAIN = self.valves.MAIN_MODEL
+            # Model names come from sovereign_models.py (loaded by glossary_engine); valves only override.
+            if (self.valves.FAST_MODEL_OVERRIDE or "").strip():
+                ge.MODEL_FAST = self.valves.FAST_MODEL_OVERRIDE.strip()
+            if (self.valves.MAIN_MODEL_OVERRIDE or "").strip():
+                ge.MODEL_MAIN = self.valves.MAIN_MODEL_OVERRIDE.strip()
             parallel = int(self.valves.PARALLEL or 1)
             mode = self._mode(body)
             out_dir = Path(self.valves.OUTPUT_DIR)

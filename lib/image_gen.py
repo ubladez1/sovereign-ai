@@ -22,11 +22,12 @@ WORKFLOW_CANDIDATES = [
     Path(__file__).resolve().parent / "flux_schnell_api.json",
     Path(__file__).resolve().parents[1] / "comfyui" / "flux_schnell_api.json",
 ]
-KNOWN_OLLAMA = [
-    "nemotron-3.5-bolt:e4b",
-    "gemma4:26b",
-    "nemotron-3.5-lightning:latest",
-]
+try:
+    import sovereign_models as _models
+
+    KNOWN_OLLAMA = _models.all_ollama_models()
+except Exception:
+    KNOWN_OLLAMA = ["nemotron-3.5-bolt:e4b", "gemma4:26b", "nemotron-3.5-lightning:latest"]
 
 StatusFn = Callable[[str], None]
 

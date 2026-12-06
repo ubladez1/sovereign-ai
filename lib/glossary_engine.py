@@ -18,8 +18,15 @@ from threading import Lock
 from typing import Any, Callable, Iterable
 
 OLLAMA = "http://localhost:11434"
-MODEL_FAST = "nemotron-3.5-bolt:e4b"
-MODEL_MAIN = "gemma4:26b"
+try:
+    import sovereign_models as _models
+
+    MODEL_FAST = _models.bolt_model()
+    MODEL_MAIN = _models.main_model()
+except Exception:  # standalone use without the config module
+    _models = None
+    MODEL_FAST = "nemotron-3.5-bolt:e4b"
+    MODEL_MAIN = "gemma4:26b"
 CHUNK_WORDS = 3500
 OVERLAP_WORDS = 200
 PARALLEL = 1
@@ -254,13 +261,20 @@ def ollama_generate(
     timeout: int = 600,
     retries: int = 5,
 ) -> str:
+    if _models is not None and _models.backend_for(model) != "ollama":
+        import llm_backend
+
+        return llm_backend.generate(model, prompt, num_predict=num_predict, temperature=temperature, timeout=timeout)
+    options = {"temperature": temperature, "num_predict": num_predict}
+    if _models is not None:
+        options["num_ctx"] = _models.num_ctx()
     payload = {
         "model": model,
         "prompt": prompt,
         "stream": False,
         "think": False,
         "keep_alive": "30m",
-        "options": {"temperature": temperature, "num_predict": num_predict},
+        "options": options,
     }
     body = json.dumps(payload).encode("utf-8")
     last_err: Exception | None = None
