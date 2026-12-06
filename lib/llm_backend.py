@@ -115,6 +115,17 @@ def stop_profile(name: str) -> None:
         pid_file.unlink(missing_ok=True)
 
 
+def stop_all_profiles() -> list[str]:
+    """Stop every configured llama-server profile (e.g. before ComfyUI needs the GPU)."""
+    stopped = []
+    for name, prof in load_profiles().items():
+        port = int(prof.get("port") or 0)
+        if name in _started or (_pid_dir() / f"{name}.pid").exists() or (port and _healthy(port)):
+            stop_profile(name)
+            stopped.append(name)
+    return stopped
+
+
 def ensure_profile(name: str, timeout_s: int = 240) -> int:
     profiles = load_profiles()
     prof = profiles.get(name)

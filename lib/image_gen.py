@@ -87,6 +87,12 @@ def unload_ollama(on_status: StatusFn | None = None) -> list[str]:
             timeout=60,
         )
         done.append(f"{name}:{code}")
+    try:  # a resident llama-server (e.g. Gemma + MTP) also holds the GPU
+        import llm_backend
+
+        done += [f"llama-server:{n}:stopped" for n in llm_backend.stop_all_profiles()]
+    except Exception:
+        pass
     time.sleep(2)
     return done
 
