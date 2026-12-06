@@ -135,6 +135,7 @@ def cmd_blob(a) -> int:
 
 def cmd_tune(a) -> int:
     unload_ollama()
+    baseline, _ = gpu_mib()
     base = ["-m", a.model, "-ngl", "999", "-fa", "on", "-c", str(a.ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1"]
     results = []
     for n in [int(x) for x in a.candidates.split(",")]:
@@ -161,14 +162,23 @@ def cmd_tune(a) -> int:
         return 2
     best = max(ok, key=lambda r: r["tok_s"])
     save_profile("lightning", {"exe": a.exe, "port": a.port, "args": base + ["--n-cpu-moe", str(best["n_cpu_moe"])],
-                               "unload_after_job": True, "measured_tok_s": best["tok_s"], "model": a.model})
+                               "unload_after_job": True, "measured_tok_s": best["tok_s"], "model": a.model,
+                               "min_free_mib": _min_free(best.get("vram_used_mib"), baseline)})
     print(f"best --n-cpu-moe {best['n_cpu_moe']}: {best['tok_s']} tok/s (VRAM {best['vram_used_mib']} MiB)")
     print("Enable with: python llama_tools.py set-config backend_lightning=llama_server:lightning agent=nemotron-3.5-lightning:latest")
     return 0
 
 
+def _min_free(vram_used, baseline) -> int | None:
+    """VRAM the profile needs free before it starts (used by llm_backend to fall back to Ollama)."""
+    if vram_used is None or baseline is None:
+        return None
+    return int(vram_used - baseline + 256)
+
+
 def cmd_mtp(a) -> int:
     unload_ollama()
+    baseline, _ = gpu_mib()
     base = ["-m", a.model, "-ngl", "999", "-fa", "on", "-c", str(a.ctx), "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--parallel", "1"]
     if a.mmproj:
         base += ["--mmproj", a.mmproj, "--no-mmproj-offload"]  # projector on CPU so the 14.4 GB model stays fully on GPU
@@ -201,7 +211,8 @@ def cmd_mtp(a) -> int:
     best = max(good, key=lambda r: r["tok_s"])
     extra = dict(configs)[best["config"]]
     save_profile("gemma_mtp", {"exe": a.exe, "port": a.port, "args": base + extra, "unload_after_job": False,
-                               "measured_tok_s": best["tok_s"], "config": best["config"], "model": a.model})
+                               "measured_tok_s": best["tok_s"], "config": best["config"], "model": a.model,
+                               "min_free_mib": _min_free(best.get("vram_used_mib"), baseline)})
     print("Compare with the Ollama QAT number from bench.py. Opt in with:")
     print("  python llama_tools.py set-config backend_main=llama_server:gemma_mtp")
     return 0
@@ -293,6 +304,20 @@ def cmd_app_ctx(a) -> int:
     return 0
 
 
+def cmd_profile_key(a) -> int:
+    path = LIB / "llama_profiles.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for kv in a.pairs:
+        k, _, v = kv.partition("=")
+        try:
+            data[a.name][k] = json.loads(v)
+        except ValueError:
+            data[a.name][k] = v
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    print(f"{a.name}: " + ", ".join(f"{k}={data[a.name].get(k)}" for k in (p.partition('=')[0] for p in a.pairs)))
+    return 0
+
+
 def cmd_show(_a) -> int:
     for name in ("sovereign_models.json", "llama_profiles.json"):
         p = LIB / name
@@ -313,6 +338,7 @@ def main() -> int:
     m.add_argument("--mmproj"); m.add_argument("--ctx", type=int, default=16384); m.add_argument("--port", type=int, default=8092)
     s = sub.add_parser("set-config"); s.add_argument("pairs", nargs="+")
     sub.add_parser("show-config")
+    f = sub.add_parser("set-profile-key"); f.add_argument("--name", required=True); f.add_argument("pairs", nargs="+")
     c = sub.add_parser("ollama-app-ctx"); c.add_argument("--value", type=int, default=0)
     w = sub.add_parser("setup-profile")
     w.add_argument("--name", choices=["lightning", "gemma_mtp"], required=True)
@@ -321,7 +347,7 @@ def main() -> int:
     w.add_argument("--port", type=int, default=0); w.add_argument("--n-cpu-moe", type=int, default=24)
     w.add_argument("--n-max", type=int, default=2); w.add_argument("--load-check", action="store_true")
     a = ap.parse_args()
-    return {"ollama-blob": cmd_blob, "tune-lightning": cmd_tune, "bench-mtp": cmd_mtp, "set-config": cmd_set, "show-config": cmd_show, "ollama-app-ctx": cmd_app_ctx, "setup-profile": cmd_setup}[a.cmd](a)
+    return {"ollama-blob": cmd_blob, "tune-lightning": cmd_tune, "bench-mtp": cmd_mtp, "set-config": cmd_set, "show-config": cmd_show, "ollama-app-ctx": cmd_app_ctx, "setup-profile": cmd_setup, "set-profile-key": cmd_profile_key}[a.cmd](a)
 
 
 if __name__ == "__main__":

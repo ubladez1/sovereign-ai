@@ -115,6 +115,23 @@ def stop_profile(name: str) -> None:
         pid_file.unlink(missing_ok=True)
 
 
+def _log_fallback(profile: str, model: str, err: Exception) -> None:
+    try:
+        with open(_pid_dir() / "fallback.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {profile} -> Ollama {model}: {type(err).__name__}: {err}\n")
+    except Exception:
+        pass
+
+
+def _gpu_free_mib() -> int | None:
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+        return int(out.strip().splitlines()[0])
+    except Exception:
+        return None
+
+
 def stop_all_profiles() -> list[str]:
     """Stop every configured llama-server profile (e.g. before ComfyUI needs the GPU)."""
     stopped = []
@@ -139,6 +156,11 @@ def ensure_profile(name: str, timeout_s: int = 240) -> int:
         if other != name:
             stop_profile(other)
     unload_ollama_models()
+    need = int(prof.get("min_free_mib") or 0)
+    if need:
+        free = _gpu_free_mib()
+        if free is not None and free < need:
+            raise RuntimeError(f"only {free} MiB VRAM free, profile '{name}' needs {need} MiB (another app is using the GPU)")
     exe = prof["exe"]
     args = [str(a) for a in prof.get("args") or []]
     log_dir = _pid_dir()
@@ -222,18 +244,57 @@ def from_openai_response(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- public API
+FALLBACK_COOLDOWN_S = 600
+# The Sovereign pipe re-executes this module every turn; keep fallback state in a holder that survives.
+import sys as _sys
+import types as _types
+
+_state = _sys.modules.setdefault("_sovereign_llm_backend_state", _types.ModuleType("_sovereign_llm_backend_state"))
+if not hasattr(_state, "down_until"):
+    _state.down_until = {}
+    _state.last_fallback = {}
+_down_until: dict[str, float] = _state.down_until
+last_fallback: dict[str, str] = _state.last_fallback
+
+
+def _ollama_has(model: str) -> bool:
+    try:
+        names = {m.get("name") for m in (_http("GET", f"{_ollama_url()}/api/tags", timeout=5).get("models") or [])}
+    except Exception:
+        return True  # let the Ollama call itself report the problem
+    return model in names or f"{model}:latest" in names
+
+
+def _llama_chat(profile: str, messages, tools, temperature, timeout, options) -> dict[str, Any]:
+    port = ensure_profile(profile, timeout_s=150)
+    payload: dict[str, Any] = {"messages": to_openai_messages(messages), "temperature": temperature, "stream": False}
+    if tools:
+        payload["tools"] = tools
+    if options and options.get("num_predict"):
+        payload["max_tokens"] = int(options["num_predict"])
+    return from_openai_response(_http("POST", f"http://127.0.0.1:{port}/v1/chat/completions", payload, timeout=timeout))
+
+
 def chat(model: str, messages: list[dict[str, Any]], tools: list | None = None, *, temperature: float = 0.2,
          keep_alive: str = "30m", timeout: int = 600, options: dict | None = None) -> dict[str, Any]:
-    """One non-streaming chat turn. Returns an Ollama-shaped dict."""
+    """One non-streaming chat turn. Returns an Ollama-shaped dict.
+
+    A model routed to llama-server falls back to the same Ollama tag when the server cannot start
+    (another app holds VRAM), turns unhealthy, or errors. After a failure llama-server is skipped
+    for FALLBACK_COOLDOWN_S so each turn does not wait on a doomed load."""
     be = models.backend_for(model)
     if be.startswith("llama_server:"):
-        port = ensure_profile(be.split(":", 1)[1])
-        payload: dict[str, Any] = {"messages": to_openai_messages(messages), "temperature": temperature, "stream": False}
-        if tools:
-            payload["tools"] = tools
-        if options and options.get("num_predict"):
-            payload["max_tokens"] = int(options["num_predict"])
-        return from_openai_response(_http("POST", f"http://127.0.0.1:{port}/v1/chat/completions", payload, timeout=timeout))
+        profile = be.split(":", 1)[1]
+        if time.time() >= _down_until.get(profile, 0):
+            try:
+                return _llama_chat(profile, messages, tools, temperature, timeout, options)
+            except Exception as e:
+                _down_until[profile] = time.time() + FALLBACK_COOLDOWN_S
+                last_fallback[profile] = f"{time.strftime('%H:%M:%S')} {type(e).__name__}: {e}"
+                stop_profile(profile)  # free whatever it grabbed
+                _log_fallback(profile, model, e)
+        if not _ollama_has(model):
+            raise RuntimeError(f"llama-server '{profile}' is unavailable and Ollama has no '{model}' to fall back to: {last_fallback.get(profile)}")
     opts = {"temperature": temperature, "num_ctx": models.num_ctx()}
     opts.update(options or {})
     payload = {"model": model, "messages": messages, "stream": False, "think": False, "keep_alive": keep_alive, "options": opts}
