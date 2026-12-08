@@ -134,6 +134,40 @@ Start-Process -FilePath $exe
 
 Wait until `http://127.0.0.1:11434/api/tags` responds, then confirm a model still runs.
 
+## 1.7 Download links for the models
+
+The `ollama pull` commands in [1.2](#12-pull-the-models) are enough to run the stack. The pages below are the official download pages for the same models, plus the original BF16 weights if you want to keep an archive copy, the embedding and reranker models, and the image model from section 9.
+
+**BF16 and the files you run.** BF16 (bfloat16) is the precision the labs released. The Ollama tags and GGUF files that Ollama and llama.cpp run on a 16GB card are 4-bit conversions of those weights. You do not need the BF16 files to follow this guide. Download them if you want the original release stored locally so you can reconvert it later.
+
+| Role | Download | Size | What it is for |
+| --- | --- | --- | --- |
+| Main chat, original BF16 | [google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it) | 51.6 GB | Original Gemma 4 26B A4B instruct weights (archive copy) |
+| Main chat, Ollama | [gemma4](https://ollama.com/library/gemma4) (`gemma4:26b`) | 16 GB | The main-brain tag pulled in 1.2 |
+| Main chat, QAT GGUF | [google/gemma-4-26B-A4B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf) | 14.4 GB, plus a 1.2 GB vision projector | Google's 4-bit QAT file, used to run Gemma on llama.cpp `llama-server` |
+| Main chat, QAT fallback | [gemma4 tags](https://ollama.com/library/gemma4/tags) (`gemma4:26b-a4b-it-qat`) | 16 GB | Lighter QAT tag that Ollama can serve if llama-server is unavailable |
+| QAT checkpoint in BF16 | [google/gemma-4-26B-A4B-it-qat-q4_0-unquantized](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-unquantized) | 51.6 GB | The QAT-trained weights stored at BF16 (archive copy) |
+| MTP drafter (optional) | [google/gemma-4-26B-A4B-it-assistant](https://huggingface.co/google/gemma-4-26B-A4B-it-assistant) and the [Unsloth MTP GGUF](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/tree/main/MTP) | 0.8 GB safetensors; 0.5 GB Q8_0 GGUF | Small draft model that speeds up Gemma with speculative decoding in llama-server. Measured results are in [SPEEDUPS.md](SPEEDUPS.md) |
+| Fast small model, Ollama | [nemotron-3.5-bolt tags](https://ollama.com/library/nemotron-3.5-bolt/tags) (`nemotron-3.5-bolt:e4b`) | 7.2 GB | Routing, uploaded images, short answers |
+| Fast small model, BF16 | [nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16) | 16.1 GB | Original Bolt E4B weights (archive copy) |
+| Larger agent model, Ollama | [nemotron-3.5-lightning](https://ollama.com/library/nemotron-3.5-lightning) | 19 GB | Multi-step plans; overflows 16GB of VRAM into system RAM |
+| Larger agent model, BF16 | [nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16) | 65.8 GB | Original Lightning 30B-A3B weights (archive copy) |
+| Embeddings | [nomic-embed-text](https://ollama.com/library/nomic-embed-text) (Ollama) and [nomic-ai/nomic-embed-text-v1.5](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) | 274 MB in Ollama; 0.55 GB safetensors | Turns document chunks and questions into vectors for search |
+| Reranker | [ibm-granite/granite-embedding-reranker-english-r2](https://huggingface.co/ibm-granite/granite-embedding-reranker-english-r2) | 0.6 GB | Reorders retrieved passages so the best matches come first |
+| Images, ComfyUI pack | [Comfy-Org/Flux-1-Schnell](https://huggingface.co/Comfy-Org/Flux-1-Schnell) | 17.2 GB (fp8) | The checkpoint section 9 downloads; no login needed |
+| Images, official | [black-forest-labs/FLUX.1-schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell) | 23.8 GB (BF16) | Official release. Gated: accept the license on the page, then download with a Hugging Face account |
+
+Sizes are the download size of the model files. The optional embedding and reranker models are used by Open WebUI's document search; see [SPEEDUPS.md](SPEEDUPS.md) for the settings.
+
+### Optional: bigger models for more hardware
+
+These are not needed on a 16GB card. They are the next step up if you later have more VRAM or system memory.
+
+| Model | Download | Size | Hardware |
+| --- | --- | --- | --- |
+| Gemma 4 31B instruct, BF16 | [google/gemma-4-31B-it](https://huggingface.co/google/gemma-4-31B-it) | 62.6 GB | Needs more than 16GB of VRAM |
+| Nemotron 3.5 Bolt 74B, BF16 | [nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16) | 149.8 GB | A 4-bit copy can run with about 64GB of system RAM if the expert layers stay in RAM (MoE offload), or comfortably on a 128GB unified-memory machine |
+
 # 2. Open WebUI with uv, a hidden logon task, and localhost only
 
 ## 2.1 Install uv
@@ -493,7 +527,7 @@ Manual outline:
 
 1. Clone [ComfyUI](https://github.com/comfyanonymous/ComfyUI) into `%LOCALAPPDATA%\AIStack\ComfyUI`.
 2. Create a Python 3.11 venv and install a CUDA `torch` (cu132 or another current CUDA index that works on your GPU), then the rest of ComfyUI's requirements, skipping a second CPU torch install.
-3. Download `flux1-schnell-fp8.safetensors` from the [Comfy-Org/flux1-schnell](https://huggingface.co/Comfy-Org/flux1-schnell) repository into `ComfyUI\models\checkpoints`. Resume-friendly `curl -L -C -` is more reliable than a one-shot download for a file this large.
+3. Download `flux1-schnell-fp8.safetensors` from the [Comfy-Org/Flux-1-Schnell](https://huggingface.co/Comfy-Org/Flux-1-Schnell) repository into `ComfyUI\models\checkpoints`. That all-in-one file already includes the text encoders, so you do not need a separate CLIP-L or T5-XXL download. The official Black Forest Labs release is [black-forest-labs/FLUX.1-schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell); it is gated, so accept its license on the page first. Resume-friendly `curl -L -C -` is more reliable than a one-shot download for a file this large.
 4. Copy [`comfyui/flux_schnell_api.json`](../comfyui/flux_schnell_api.json) into `ComfyUI\workflows`.
 5. Start ComfyUI only on localhost. The launcher already in this repo is:
 
@@ -561,6 +595,8 @@ These are the problems that actually showed up while building the stack.
 - [Docling Serve](https://github.com/docling-project/docling-serve)
 - [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
-- [FLUX.1 schnell (Comfy-Org fp8 pack)](https://huggingface.co/Comfy-Org/flux1-schnell)
+- [FLUX.1 schnell (Comfy-Org fp8 pack)](https://huggingface.co/Comfy-Org/Flux-1-Schnell)
+- [FLUX.1 schnell (official, gated)](https://huggingface.co/black-forest-labs/FLUX.1-schnell)
+- Model download links: [section 1.7](#17-download-links-for-the-models)
 
 This is a map of a working private stack, not a product. Change the models, the folder names, and the Pipe to fit your machine and the work you actually do.
