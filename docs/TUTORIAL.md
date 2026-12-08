@@ -49,23 +49,25 @@ This guide was built on Ollama 0.40.16. Later versions should work, and may load
 Three models cover the jobs in this stack:
 
 ```powershell
-ollama pull gemma4:26b
+ollama pull gemma4:26b-a4b-it-qat
 ollama pull nemotron-3.5-bolt:e4b
 ollama pull nemotron-3.5-lightning
 ```
 
 Use them this way:
 
-- **Gemma 4 26B** (`gemma4:26b`) is the main brain. It handles conversation, writing, document questions, long-document work, and answers that follow a web search.
+- **Gemma 4 26B A4B QAT** (`gemma4:26b-a4b-it-qat`) is the main brain. It handles conversation, writing, document questions, long-document work, and answers that follow a web search.
 - **Nemotron 3.5 Bolt e4b** (`nemotron-3.5-bolt:e4b`) is the small, fast model. It stays fully in 16GB of VRAM, routes requests, reads uploaded images, and answers short factual questions.
 - **Nemotron 3.5 Lightning** (`nemotron-3.5-lightning:latest`) is the larger agent-style model for multi-step plans. On a 16GB card it will not fit entirely in VRAM, so Ollama will overflow the rest into system RAM.
+
+The Gemma tag above is Google's quantization-aware-trained (QAT) build, which is the main chat model in this repository. If you would rather run Gemma on llama.cpp's `llama-server`, which can also use the small MTP drafter for faster generation, it uses Google's QAT q4_0 GGUF instead of an Ollama tag. See [1.7](#17-download-links-for-the-models) for the download links and [SPEEDUPS.md](SPEEDUPS.md) for the measured results.
 
 Do not pull `nemotron-3.5-bolt:latest` (the large Bolt tag) until you know your Ollama version can load it. On 0.40.16 that tag crashed on load. The `e4b` tag is the one that works.
 
 A quick check that a model responds:
 
 ```powershell
-ollama run gemma4:26b "Reply with one short sentence: Gemma is ready."
+ollama run gemma4:26b-a4b-it-qat "Reply with one short sentence: Gemma is ready."
 ```
 
 ## 1.3 Why these models (US and allied sources)
@@ -143,9 +145,9 @@ The `ollama pull` commands in [1.2](#12-pull-the-models) are enough to run the s
 | Role | Download | Size | What it is for |
 | --- | --- | --- | --- |
 | Main chat, original BF16 | [google/gemma-4-26B-A4B-it](https://huggingface.co/google/gemma-4-26B-A4B-it) | 51.6 GB | Original Gemma 4 26B A4B instruct weights (archive copy) |
-| Main chat, Ollama | [gemma4](https://ollama.com/library/gemma4) (`gemma4:26b`) | 16 GB | The main-brain tag pulled in 1.2 |
+| Main chat, Ollama (QAT) | [gemma4 tags](https://ollama.com/library/gemma4/tags) (`gemma4:26b-a4b-it-qat`) | 16 GB | The main-brain QAT tag pulled in 1.2 |
 | Main chat, QAT GGUF | [google/gemma-4-26B-A4B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf) | 14.4 GB, plus a 1.2 GB vision projector | Google's 4-bit QAT file, used to run Gemma on llama.cpp `llama-server` |
-| Main chat, QAT fallback | [gemma4 tags](https://ollama.com/library/gemma4/tags) (`gemma4:26b-a4b-it-qat`) | 16 GB | Lighter QAT tag that Ollama can serve if llama-server is unavailable |
+| Main chat, Ollama (non-QAT) | [gemma4](https://ollama.com/library/gemma4) (`gemma4:26b`) | 16 GB | The standard (non-QAT) Gemma 4 26B tag, an optional alternative to the QAT tag pulled in 1.2 |
 | QAT checkpoint in BF16 | [google/gemma-4-26B-A4B-it-qat-q4_0-unquantized](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-unquantized) | 51.6 GB | The QAT-trained weights stored at BF16 (archive copy) |
 | MTP drafter (optional) | [google/gemma-4-26B-A4B-it-assistant](https://huggingface.co/google/gemma-4-26B-A4B-it-assistant) and the [Unsloth MTP GGUF](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/tree/main/MTP) | 0.8 GB safetensors; 0.5 GB Q8_0 GGUF | Small draft model that speeds up Gemma with speculative decoding in llama-server. Measured results are in [SPEEDUPS.md](SPEEDUPS.md) |
 | Fast small model, Ollama | [nemotron-3.5-bolt tags](https://ollama.com/library/nemotron-3.5-bolt/tags) (`nemotron-3.5-bolt:e4b`) | 7.2 GB | Routing, uploaded images, short answers |
@@ -211,7 +213,7 @@ uvx --python 3.11 open-webui@latest serve --host 127.0.0.1 --port 8080
 
 The `--host 127.0.0.1` flag matters. The default can bind on all interfaces. Binding to localhost means the chat page is not reachable from other machines on your LAN unless you deliberately proxy it (Tailscale Serve, later).
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and create the first local admin account. Point Open WebUI at the local Ollama server (`http://127.0.0.1:11434`) if it is not detected automatically. Confirm `gemma4:26b` and the Nemotron models appear.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and create the first local admin account. Point Open WebUI at the local Ollama server (`http://127.0.0.1:11434`) if it is not detected automatically. Confirm `gemma4:26b-a4b-it-qat` and the Nemotron models appear.
 
 Optional but useful: under Settings, then Personalization, turn on built-in **Memory** so the assistant can remember preferences across chats. The Sovereign pipe reads those memories from Open WebUI and adds them to the model context. Within a chat, the pipe also sends the full conversation (trimmed to fit the local context window) on every turn, including the agent, web, and document paths, so follow-ups work without repeating yourself.
 
