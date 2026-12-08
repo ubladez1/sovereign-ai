@@ -558,7 +558,7 @@ Start-Process -FilePath '{exe}'
     out["benchmarks"] = {}
     for model, prompt in (
         ("nemotron-3.5-bolt:e4b", "Reply with exactly this sentence: The router is ready."),
-        ("gemma4:26b", "Reply with exactly this sentence: Gemma is ready."),
+        ("gemma4:26b-a4b-it-qat", "Reply with exactly this sentence: Gemma is ready."),
     ):
         log(f"warming {model}")
         payload = {
@@ -918,7 +918,7 @@ def unload_ollama_models() -> list[str]:
         names = [m.get("name") or m.get("model") for m in (data.get("models") or []) if m.get("name") or m.get("model")]
     if not names:
         # fall back to known models
-        names = ["nemotron-3.5-bolt:e4b", "gemma4:26b", "nemotron-3.5-lightning:latest"]
+        names = ["nemotron-3.5-bolt:e4b", "gemma4:26b-a4b-it-qat", "nemotron-3.5-lightning:latest"]
     unloaded = []
     for name in names:
         st, rec = http_json(

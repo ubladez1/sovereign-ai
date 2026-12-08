@@ -26,7 +26,7 @@ try:
 except Exception:  # standalone use without the config module
     _models = None
     MODEL_FAST = "nemotron-3.5-bolt:e4b"
-    MODEL_MAIN = "gemma4:26b"
+    MODEL_MAIN = "gemma4:26b-a4b-it-qat"
 
 
 def _keep_alive() -> str:

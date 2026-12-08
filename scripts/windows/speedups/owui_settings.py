@@ -3,7 +3,7 @@
 
   python owui_settings.py show
   python owui_settings.py apply-rag   [--db PATH]   # API if OPEN_WEBUI_API_KEY is set, else DB (backup first)
-  python owui_settings.py set-ctx --num-ctx 16384 --models gemma4:26b,... [--db PATH]
+  python owui_settings.py set-ctx --num-ctx 16384 --models gemma4:26b-a4b-it-qat,... [--db PATH]
 
 DB edits must run while Open WebUI is STOPPED (the deploy script handles that); Open WebUI
 reads the config row at start-up. A timestamped copy of webui.db is made before any write.

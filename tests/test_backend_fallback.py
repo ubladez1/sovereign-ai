@@ -16,7 +16,7 @@ def _setup(monkeypatch, tmp_path, fail):
 
     def http(method, url, data=None, timeout=600):
         if url.endswith("/api/tags"):
-            return {"models": [{"name": "gemma4:26b"}]}
+            return {"models": [{"name": "gemma4:26b-a4b-it-qat"}]}
         if url.endswith("/api/chat"):
             calls["ollama"] += 1
             return {"message": {"role": "assistant", "content": "from ollama"}}
@@ -29,15 +29,15 @@ def _setup(monkeypatch, tmp_path, fail):
 
 def test_llama_server_used_when_healthy(monkeypatch, tmp_path):
     calls = _setup(monkeypatch, tmp_path, fail=False)
-    out = lb.chat("gemma4:26b", [{"role": "user", "content": "hi"}])
+    out = lb.chat("gemma4:26b-a4b-it-qat", [{"role": "user", "content": "hi"}])
     assert out["message"]["content"] == "from llama" and calls["ollama"] == 0
 
 
 def test_falls_back_to_ollama_and_cools_down(monkeypatch, tmp_path):
     calls = _setup(monkeypatch, tmp_path, fail=True)
-    out = lb.chat("gemma4:26b", [{"role": "user", "content": "hi"}])
+    out = lb.chat("gemma4:26b-a4b-it-qat", [{"role": "user", "content": "hi"}])
     assert out["message"]["content"] == "from ollama"
-    lb.chat("gemma4:26b", [{"role": "user", "content": "again"}])
+    lb.chat("gemma4:26b-a4b-it-qat", [{"role": "user", "content": "again"}])
     assert calls["ensure"] == 1 and calls["ollama"] == 2  # second turn skips the doomed load
     assert "VRAM" in (tmp_path / "fallback.log").read_text()
 

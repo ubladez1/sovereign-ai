@@ -87,7 +87,7 @@ def test_repeated_failed_call_is_blocked_and_args_hidden(env, monkeypatch):
         answer("done"),
     ])
     monkeypatch.setattr(sa, "_ollama_chat", script)
-    res = sa.run_agent("read it", [], root=root, model="gemma4:26b", route="files")
+    res = sa.run_agent("read it", [], root=root, model="gemma4:26b-a4b-it-qat", route="files")
     assert res["text"] == "done"
     assert runs["n"] == 1                       # second identical call never ran
     assert res["repeated_calls"] == 1 and res["failed_calls"] == 1
@@ -102,7 +102,7 @@ def test_three_repeats_force_final_answer(env, monkeypatch):
     root, runs = env
     script = Script([call("read_file", path="x")] * 4 + [answer("best effort")])
     monkeypatch.setattr(sa, "_ollama_chat", script)
-    res = sa.run_agent("go", [], root=root, model="gemma4:26b", route="agent")
+    res = sa.run_agent("go", [], root=root, model="gemma4:26b-a4b-it-qat", route="agent")
     assert res["forced_final"] and res["text"] == "best effort"
     assert runs["n"] == 1 and res["repeated_calls"] == 3
     assert script.sent[-1]["tools"] is None     # final call is tool-free
@@ -112,7 +112,7 @@ def test_identical_successful_call_loop_is_stopped(env, monkeypatch):
     root, _ = env
     script = Script([call("list_files")] * 5 + [answer("final")])
     monkeypatch.setattr(sa, "_ollama_chat", script)
-    res = sa.run_agent("loop", [], root=root, model="gemma4:26b", route="chat")
+    res = sa.run_agent("loop", [], root=root, model="gemma4:26b-a4b-it-qat", route="chat")
     assert res["forced_final"] and res["text"] == "final" and res["repeated_calls"] == 3
     assert len(script.sent) == 6
 
@@ -121,7 +121,7 @@ def test_cap_hit_reported(env, monkeypatch):
     root, _ = env
     script = Script([call("list_files", n=i) for i in range(16)])
     monkeypatch.setattr(sa, "_ollama_chat", script)
-    res = sa.run_agent("loop", [], root=root, model="gemma4:26b", route="chat", max_steps=sa.MAX_STEPS)
+    res = sa.run_agent("loop", [], root=root, model="gemma4:26b-a4b-it-qat", route="chat", max_steps=sa.MAX_STEPS)
     assert res["hit_cap"] and len(script.sent) == 16
     # Older observations are masked on the wire (short results stay as-is; long ones get masked).
     assert "Reached the maximum of 16" in res["text"]
@@ -132,7 +132,7 @@ def test_old_long_observations_masked_on_wire(env, monkeypatch):
     monkeypatch.setitem(sa.TOOLS, "list_files", lambda ctx, **kw: "L" * 1000)
     script = Script([call("list_files", n=i) for i in range(3)] + [answer("ok")])
     monkeypatch.setattr(sa, "_ollama_chat", script)
-    sa.run_agent("x", [], root=root, model="gemma4:26b", route="chat")
+    sa.run_agent("x", [], root=root, model="gemma4:26b-a4b-it-qat", route="chat")
     tool_msgs = [m for m in script.sent[-1]["messages"] if m["role"] == "tool"]
     assert tool_msgs[0]["content"].startswith("[list_files returned 1000 chars at step 1")
     assert tool_msgs[1]["content"] == tool_msgs[2]["content"] == "L" * 1000

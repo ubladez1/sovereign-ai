@@ -20,7 +20,7 @@ CONFIG_NAME = "sovereign_models.json"
 
 DEFAULTS: dict[str, Any] = {
     # Ollama tags
-    "main": "gemma4:26b",                         # chat, files, web, long documents
+    "main": "gemma4:26b-a4b-it-qat",                         # chat, files, web, long documents
     "bolt": "nemotron-3.5-bolt:e4b",              # optional router fallback and vision helper
     "lightning": "nemotron-3.5-lightning:latest",  # long multi-step agent jobs
     "vision": "",                                 # "" = main model handles images

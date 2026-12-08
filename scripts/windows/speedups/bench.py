@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fixed-prompt speed benchmark for Ollama models and llama-server profiles.
 
-  python bench.py run --label before [--models gemma4:26b,...]          # Ollama
+  python bench.py run --label before [--models gemma4:26b-a4b-it-qat,...]          # Ollama
   python bench.py run --label mtp --openai-url http://127.0.0.1:8092 --name gemma-mtp
   python bench.py compare before.json after.json [more.json ...]       # markdown table
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OUT = Path(os.environ.get("SOVEREIGN_ROOT") or Path(os.environ.get("USERPROFILE") or Path.home()) / "Documents" / "Sovereign AI") / "speedups" / "bench"
-DEFAULT_MODELS = ["gemma4:26b", "nemotron-3.5-lightning:latest", "nemotron-3.5-bolt:e4b"]
+DEFAULT_MODELS = ["gemma4:26b-a4b-it-qat", "nemotron-3.5-lightning:latest", "nemotron-3.5-bolt:e4b"]
 NUM_PREDICT = 256
 
 PROMPTS = [

@@ -134,7 +134,7 @@ def test_seed_examples_cover_all_routes():
 def test_bolt_loaded_reads_api_ps(monkeypatch):
     import llm_backend
 
-    monkeypatch.setattr(llm_backend, "loaded_ollama_models", lambda timeout=2.0: ["gemma4:26b"])
+    monkeypatch.setattr(llm_backend, "loaded_ollama_models", lambda timeout=2.0: ["gemma4:26b-a4b-it-qat"])
     assert ir.bolt_loaded() is False
     monkeypatch.setattr(llm_backend, "loaded_ollama_models", lambda timeout=2.0: ["nemotron-3.5-bolt:e4b"])
     assert ir.bolt_loaded() is True

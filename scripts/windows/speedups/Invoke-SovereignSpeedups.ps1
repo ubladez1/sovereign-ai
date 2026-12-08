@@ -136,10 +136,10 @@ function Step-Context {
     # The Ollama app's Context length slider overrides the variable, so set it too (app closed meanwhile).
     Restart-Ollama -AppContext 16384
     Stop-OpenWebUI
-    $models = (@($script:QatTag, 'gemma4:26b', 'nemotron-3.5-lightning:latest', 'nemotron-3.5-bolt:e4b') -join ',')
+    $models = (@($script:QatTag, 'nemotron-3.5-lightning:latest', 'nemotron-3.5-bolt:e4b') -join ',')
     Invoke-Py 'owui_settings.py' @('set-ctx', '--db', $script:Db, '--num-ctx', '16384', '--models', $models)
     Start-OpenWebUI
-    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b' }
+    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b-a4b-it-qat' }
     Invoke-Warm $main
     & ollama ps
     Write-Info 'Check the CONTEXT column above reads 16384.'
@@ -147,7 +147,7 @@ function Step-Context {
 
 function Step-KvAB {
     Write-Step 'KV cache A/B (f16 vs q8_0)'
-    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b' }
+    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b-a4b-it-qat' }
     Set-UserEnv 'OLLAMA_FLASH_ATTENTION' '1' | Out-Null
     $files = @{}
     foreach ($kv in @('f16', 'q8_0')) {
@@ -209,7 +209,7 @@ function Step-ABModels {
         Write-Info 'Candidates pulled; A/B not run (-SetupOnly). Run -Step ABModels later on a quiet GPU.'
         return
     }
-    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b' }
+    $main = if ((Get-State)['qat_switched']) { $script:QatTag } else { 'gemma4:26b-a4b-it-qat' }
     Invoke-Py 'ab_models.py' (@('--models', "$main,muse-glimmer,gpt-oss:20b") + $args2)
     Write-Info 'Scores are a smoke test. Read the saved answers before switching any model.'
 }
@@ -217,7 +217,7 @@ function Step-ABModels {
 function Step-After {
     Write-Step 'After benchmark'
     $s = Get-State
-    $main = if ($s['qat_switched']) { $script:QatTag } else { 'gemma4:26b' }
+    $main = if ($s['qat_switched']) { $script:QatTag } else { 'gemma4:26b-a4b-it-qat' }
     $out = Join-Path $script:Work ("bench\bench-after-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
     Invoke-Py 'bench.py' @('run', '--label', 'after', '--models', "gemma4:26b,$main,nemotron-3.5-lightning:latest,nemotron-3.5-bolt:e4b", '--unload', '--out', $out)
     Set-StateValue 'after' $out

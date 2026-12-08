@@ -27,7 +27,7 @@ try:
 
     KNOWN_OLLAMA = _models.all_ollama_models()
 except Exception:
-    KNOWN_OLLAMA = ["nemotron-3.5-bolt:e4b", "gemma4:26b", "nemotron-3.5-lightning:latest"]
+    KNOWN_OLLAMA = ["nemotron-3.5-bolt:e4b", "gemma4:26b-a4b-it-qat", "nemotron-3.5-lightning:latest"]
 
 StatusFn = Callable[[str], None]
 
