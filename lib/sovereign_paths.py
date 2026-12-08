@@ -31,6 +31,23 @@ DEFAULT_DATA_DIR = Path(
 )
 AISTACK_DIR = Path(os.environ.get("AISTACK_DIR") or (local_app_data() / "AIStack"))
 SUBDIRS = ("Glossaries", "Summaries", "Checks", "Images", "_work")
+# Bot folders (docs/BOT.md). Created by ensure_bot_dirs / install-bot.ps1.
+BOT_SUBDIRS = (
+    "Inbox",
+    "Scratch",
+    "Summaries/Inbox",
+    "Jobs/inbox",
+    "Jobs/working",
+    "Jobs/done",
+    "Jobs/failed",
+    "config",
+    "config/state",
+)
+LISTED_BOT_DIRS = ("Inbox", "Scratch", "Jobs/done")
+# Agent tools may never read or write here (bot settings, allowlists, watcher state).
+PROTECTED_DIRS = ("config",)
+# Agent tools may read but never write here (jobs are written only by the watcher).
+WRITE_PROTECTED_DIRS = ("config", "jobs")
 LIB_CANDIDATES = [
     DEFAULT_DATA_DIR / "lib",
     SOVEREIGN_ROOT / "_work",
@@ -42,6 +59,32 @@ def ensure_root(root: Path | str | None = None) -> Path:
     for name in SUBDIRS:
         (base / name).mkdir(parents=True, exist_ok=True)
     return base
+
+
+def ensure_bot_dirs(root: Path | str | None = None) -> Path:
+    base = ensure_root(root)
+    for name in BOT_SUBDIRS:
+        (base / name).mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _top_part(path: Path, root: Path) -> str:
+    try:
+        rel = path.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return ""
+    return rel.parts[0].lower() if rel.parts else ""
+
+
+def is_protected(path: Path, root: Path) -> bool:
+    return _top_part(path, root) in PROTECTED_DIRS
+
+
+def check_writable(root: Path, path: Path) -> Path:
+    """Raise PermissionError if an agent tool tries to write into config\\ or Jobs\\."""
+    if _top_part(path, root) in WRITE_PROTECTED_DIRS:
+        raise PermissionError(f"Agent tools cannot write in {path}")
+    return path
 
 
 def job_work(root: Path | str | None, stem: str, job: str) -> Path:
@@ -107,6 +150,8 @@ def resolve_under(root: Path, user_path: str) -> Path:
         raise PermissionError(
             f"Refusing path outside {root}: {user_path}"
         )
+    if is_protected(p, root):
+        raise PermissionError(f"Refusing protected Sovereign settings path: {user_path}")
     return p
 
 
@@ -122,6 +167,8 @@ def allowed_read_roots(upload_paths: Iterable[Path] | None = None) -> list[Path]
 
 def is_allowed_read(path: Path, upload_paths: Iterable[Path] | None = None) -> bool:
     resolved = path.resolve()
+    if is_protected(resolved, ensure_root()):
+        return False
     for root in allowed_read_roots(upload_paths):
         if root.is_file():
             if resolved == root:

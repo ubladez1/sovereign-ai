@@ -82,6 +82,12 @@ def is_followup(message: str) -> bool:
     return bool(FOLLOWUP_RE.search((message or "").strip()))
 
 
+BOT_WORDS = (
+    r"\b(e-?mails?|my mail|unread|inbox|calendar|my schedule|agenda|appointments?|meetings? (?:today|tomorrow)|"
+    r"home assistant|turn (?:on|off) the|thermostat|roomba|vacuum|run (?:this |the |my )?(?:python|script|\.py))\b"
+)
+
+
 def rule_route(
     message: str,
     docs: list[dict],
@@ -132,6 +138,10 @@ def rule_route(
         return "vision"
     if has_images and not re.search(r"glossar|summar|check|verif", low):
         return "vision"
+
+    # Bot tools (mail, calendar, Home Assistant, Python runner) live on the agent route.
+    if not docs and re.search(BOT_WORDS, low):
+        return "agent"
 
     if re.search(
         r"\b(today|tonight|this week|latest|current|right now|news|stock price|weather|who won|score|headline|search the web|look up online|on the internet)\b",

@@ -18,6 +18,7 @@ import sovereign_paths as paths
 from intent_router import web_search as do_web_search
 
 StatusFn = Callable[[str], None]
+ConfirmFn = Callable[[str, str], bool]
 
 DEFAULT_AGENT_MODEL = models.main_model()
 FALLBACK_AGENT_MODEL = models.lightning_model()
@@ -219,8 +220,16 @@ class AgentContext:
         uploads: list[dict[str, Any]],
         on_status: StatusFn | None = None,
         parallel: int = 1,
+        confirm: ConfirmFn | None = None,
+        unattended: bool = False,
     ):
         self.root = paths.ensure_root(root)
+        # Approval: confirm(title, message) -> bool, from Open WebUI's __event_call__.
+        # None (no dialog available) or unattended=True means gated actions are refused.
+        self.confirm = confirm
+        self.unattended = bool(unattended)
+        self.extra_tools: dict[str, Callable[..., str]] = {}
+        self.gates: dict[str, str] = {}
         self.uploads = list(uploads or [])
         self.on_status = on_status
         self.parallel = max(1, int(parallel or 1))
@@ -370,7 +379,7 @@ def tool_list_files(ctx: AgentContext, **_kw) -> str:
         lines.append("- (none)")
     lines.append("")
     lines.append(f"Sovereign AI folder ({ctx.root}):")
-    for sub in paths.SUBDIRS:
+    for sub in tuple(paths.SUBDIRS) + tuple(paths.LISTED_BOT_DIRS):
         folder = ctx.root / sub
         if not folder.exists():
             continue
@@ -576,8 +585,10 @@ def tool_write_file(ctx: AgentContext, path: str, content: str, **_kw) -> str:
         if len(rel.parts) == 1:
             rel = Path("Summaries") / rel
         folder = paths.resolve_under(ctx.root, str(rel.parent))
+        paths.check_writable(ctx.root, folder / "x")
         folder.mkdir(parents=True, exist_ok=True)
         stem, suffix = rel.stem, rel.suffix or ".md"
+    paths.check_writable(ctx.root, folder / "x")
     dest = paths.versioned_path(folder, stem, suffix)
     dest.parent.mkdir(parents=True, exist_ok=True)
     ge.write_text(dest, content if content.endswith("\n") else content + "\n")
@@ -592,6 +603,7 @@ def tool_edit_file(ctx: AgentContext, path: str, old_text: str, new_text: str, *
             src = matches[0]
         else:
             raise FileNotFoundError(f"File not found: {path}")
+    paths.check_writable(ctx.root, src)
     original = src.read_text(encoding="utf-8", errors="replace")
     if old_text not in original:
         return f"Could not find the exact text to replace in {src}."
@@ -752,29 +764,66 @@ TOOLS = {
 }
 
 
-def _call_tool(ctx: AgentContext, name: str, arguments: Any) -> str:
-    if name not in TOOLS:
-        return f"Unknown tool {name}. Available: {', '.join(TOOLS)}"
-    if name in {"write_file", "edit_file", "generate_image"}:
-        # already sandboxed in the tool
-        pass
-    args = arguments if isinstance(arguments, dict) else {}
-    if isinstance(arguments, str):
-        try:
-            args = json.loads(arguments) if arguments.strip() else {}
-        except Exception:
-            args = {}
+# Actions that always need the user's approval in an open chat. Bridge tools add
+# their own entries to ctx.gates. Unattended runs never perform any of these.
+GATED_TOOLS: dict[str, str] = {"run_python": "code"}
+GATE_TEXT = {
+    "send": "send a message",
+    "delete": "delete something",
+    "device": "control a home device",
+    "code": "run Python code",
+    "write": "change something outside Sovereign",
+}
+
+
+def _approval_message(name: str, args: dict[str, Any]) -> str:
+    shown = json.dumps(args, ensure_ascii=False, default=str)
+    if len(shown) > 1500:
+        shown = shown[:1500] + " …"
+    return f"Tool: {name}\nArguments: {shown}"
+
+
+def require_approval(ctx: AgentContext, name: str, args: dict[str, Any], preview: str | None = None) -> None:
+    """Raise PermissionError unless this gated action was approved in an open chat."""
+    category = ctx.gates.get(name) or GATED_TOOLS.get(name)
+    if not category:
+        return
+    what = GATE_TEXT.get(category, category)
+    if ctx.unattended:
+        raise PermissionError(f"{name} would {what}; unattended runs never do that.")
+    if ctx.confirm is None:
+        raise PermissionError(f"{name} would {what} and needs approval, but no approval dialog is available here.")
+    message = preview or _approval_message(name, args)
     try:
-        result = TOOLS[name](ctx, **{k: v for k, v in args.items() if k in TOOLS[name].__code__.co_varnames or True})
-        # The **kwargs above may fail on unexpected keys — call more carefully
-        return result if isinstance(result, str) else json.dumps(result)
-    except TypeError:
-        # Retry passing only known params
-        import inspect
-        sig = inspect.signature(TOOLS[name])
-        ok = {k: v for k, v in args.items() if k in sig.parameters}
-        result = TOOLS[name](ctx, **ok)
-        return result if isinstance(result, str) else json.dumps(result)
+        ok = ctx.confirm(f"Allow Sovereign to {what}?", message) is True
+    except Exception as e:  # timeout or closed dialog = no
+        ge.log(f"  approval for {name} failed: {e}")
+        ok = False
+    if not ok:
+        raise PermissionError(f"The user declined {name}.")
+
+
+def _call_tool(ctx: AgentContext, name: str, arguments: Any) -> str:
+    fn = TOOLS.get(name) or ctx.extra_tools.get(name)
+    if fn is None:
+        return f"Unknown tool {name}. Available: {', '.join(list(TOOLS) + list(ctx.extra_tools))}"
+    args = _parse_args(arguments)
+    if name in GATED_TOOLS or name in ctx.gates:
+        preview = None
+        previewer = getattr(fn, "approval_preview", None)
+        if previewer:
+            try:
+                preview = previewer(ctx, **args)
+            except Exception:
+                preview = None
+        require_approval(ctx, name, args, preview)
+    import inspect
+
+    sig = inspect.signature(fn)
+    takes_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    ok = args if takes_kw else {k: v for k, v in args.items() if k in sig.parameters}
+    result = fn(ctx, **ok)
+    return result if isinstance(result, str) else json.dumps(result)
 
 
 # Per-route tool subsets (4-7 tools each). None / unknown route = all tools.
@@ -965,13 +1014,32 @@ def run_agent(
     history: list[dict[str, Any]] | None = None,
     memories: list[str] | str | None = None,
     route: str | None = None,
+    confirm: ConfirmFn | None = None,
+    unattended: bool = False,
+    bot_tools: bool = True,
 ) -> dict[str, Any]:
     model = model or models.agent_model()
-    ctx = AgentContext(paths.ensure_root(root), uploads, on_status=on_status, parallel=parallel)
+    ctx = AgentContext(paths.ensure_root(root), uploads, on_status=on_status, parallel=parallel,
+                       confirm=confirm, unattended=unattended)
     if models.backend_for(model) == "ollama":
         ge.check_ollama([model])
     tools = tools_for_route(route)
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if bot_tools and tools:
+        try:
+            import bot_tools as bt
+
+            specs, handlers, gates = bt.load(route, ctx.root, status=on_status)
+        except Exception as e:
+            ge.log(f"  bot tools unavailable: {e}")
+            specs, handlers, gates = [], {}, {}
+        have = {t["function"]["name"] for t in tools}
+        extra = [t for t in specs if t["function"]["name"] not in have and t["function"]["name"] not in TOOLS]
+        if extra:
+            tools = tools + extra
+            ctx.extra_tools.update(handlers)
+            ctx.gates.update(gates)
+            messages.append({"role": "system", "content": bt.BOT_PROMPT})
     mem_text = memories.strip() if isinstance(memories, str) else ""
     if not mem_text and memories:
         try:

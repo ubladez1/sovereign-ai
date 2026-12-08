@@ -1,0 +1,77 @@
+{
+  "_comment": "Copied to Documents\\Sovereign AI\\config\\sai_bot.json by install-bot.ps1. No secrets here: passwords, tokens and the calendar address go in %USERPROFILE%\\.sovereign-ai\\secrets\\<name> (one value per file). See docs/BOT.md.",
+  "mail": {
+    "enabled": false,
+    "host": "imap.example.com",
+    "port": 993,
+    "username": "you@example.com",
+    "password_secret": "imap_password",
+    "mailbox": "INBOX"
+  },
+  "calendar": {
+    "enabled": false,
+    "ics_url_secret": "calendar_ics_url",
+    "caldav_url": "",
+    "caldav_username": "",
+    "caldav_password_secret": "caldav_password",
+    "timezone": ""
+  },
+  "code_runner": {
+    "enabled": true,
+    "timeout_s": 60,
+    "max_timeout_s": 300,
+    "python": ""
+  },
+  "routines": {
+    "backend": "auto",
+    "owui_url": "http://127.0.0.1:8080",
+    "owui_model": "sovereign",
+    "owui_key_secret": "owui_api_key",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "",
+    "brief_mail_hours": 24,
+    "brief_max_mail": 25,
+    "brief_calendar_days": 1,
+    "timeout_s": 900
+  },
+  "mcp_servers": {
+    "files": {
+      "enabled": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem@2.4.2",
+        "{SOVEREIGN_ROOT}/Summaries",
+        "{SOVEREIGN_ROOT}/Glossaries",
+        "{SOVEREIGN_ROOT}/Checks",
+        "{SOVEREIGN_ROOT}/Inbox",
+        "{SOVEREIGN_ROOT}/Scratch",
+        "{SOVEREIGN_ROOT}/Jobs/done"
+      ],
+      "allow": ["read_text_file", "list_directory", "directory_tree", "search_files", "get_file_info"],
+      "read_tools": ["read_text_file", "list_directory", "directory_tree", "search_files", "get_file_info"],
+      "path_args": ["path", "paths"],
+      "timeout_s": 60
+    },
+    "home": {
+      "enabled": false,
+      "transport": "http",
+      "url": "http://homeassistant.local:8123/api/mcp",
+      "token_secret": "home_assistant_token",
+      "allow": [
+        "GetLiveContext", "GetDateTime",
+        "HassTurnOn", "HassTurnOff", "HassLightSet", "HassFanSetSpeed",
+        "HassVacuumStart", "HassVacuumReturnToBase",
+        "HassClimateSetTemperature", "HassMediaPause", "HassMediaUnpause", "HassSetVolume"
+      ],
+      "read_tools": ["GetLiveContext", "GetDateTime"],
+      "gate": "device",
+      "deny_arg_values": {
+        "domain": ["lock", "alarm_control_panel", "camera"],
+        "*": ["unlock", "disarm"]
+      },
+      "timeout_s": 30
+    }
+  }
+}

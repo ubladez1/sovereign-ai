@@ -53,7 +53,7 @@ def _load_libs():
         if str(folder) not in sys.path:
             sys.path.insert(0, str(folder))
         import importlib
-        for name in ("sovereign_paths", "sovereign_models", "glossary_engine", "doc_files", "chat_history", "llm_backend", "route_knn", "intent_router", "image_gen", "sovereign_agent"):
+        for name in ("sovereign_paths", "sovereign_models", "glossary_engine", "doc_files", "chat_history", "llm_backend", "route_knn", "intent_router", "image_gen", "bot_config", "pim_readonly", "code_runner", "bot_tools", "sovereign_agent"):
             path = folder / f"{name}.py"
             if not path.exists():
                 if name in {"sovereign_agent", "chat_history"}:
@@ -200,6 +200,7 @@ class Pipe:
         __event_emitter__=None,
         __metadata__: Optional[dict] = None,
         __request__=None,
+        __event_call__=None,
     ):
         async def emit(description: str, done: bool = False) -> None:
             if __event_emitter__:
@@ -261,6 +262,20 @@ class Pipe:
                 yield text or "(No response from the local model.)"
                 return
 
+            # Approvals: sends, deletes, device actions and code runs ask through
+            # Open WebUI's confirmation dialog. Scheduled/API runs (no browser
+            # session) are unattended and never get approval.
+            confirm = None
+            unattended = True
+            try:
+                import bot_tools
+
+                unattended = bot_tools.is_unattended(body, __metadata__)
+                if not unattended:
+                    confirm = bot_tools.make_event_confirm(__event_call__, loop)
+            except Exception:
+                confirm, unattended = None, True
+
             def run():
                 ge.set_logger(ge.Logger(on_status=on_status))
                 return agent.run_agent(
@@ -275,6 +290,8 @@ class Pipe:
                     history=history,
                     memories=memories,
                     route=route,
+                    confirm=confirm,
+                    unattended=unattended,
                 )
 
             result = await asyncio.to_thread(run)
