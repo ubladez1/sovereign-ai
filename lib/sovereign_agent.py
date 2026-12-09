@@ -783,6 +783,18 @@ def _approval_message(name: str, args: dict[str, Any]) -> str:
     return f"Tool: {name}\nArguments: {shown}"
 
 
+def audit(ctx: AgentContext, name: str, decision: str) -> None:
+    """Append one line per gated decision to _work/bot-logs/audit.log (tool name only, never arguments)."""
+    try:
+        folder = ctx.root / "_work" / "bot-logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        mode = "unattended" if ctx.unattended else ("interactive" if ctx.confirm else "no-dialog")
+        with open(folder / "audit.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{mode}\t{name}\t{decision}\n")
+    except Exception:
+        pass
+
+
 def require_approval(ctx: AgentContext, name: str, args: dict[str, Any], preview: str | None = None) -> None:
     """Raise PermissionError unless this gated action was approved in an open chat."""
     category = ctx.gates.get(name) or GATED_TOOLS.get(name)
@@ -790,15 +802,19 @@ def require_approval(ctx: AgentContext, name: str, args: dict[str, Any], preview
         return
     what = GATE_TEXT.get(category, category)
     if ctx.unattended:
+        audit(ctx, name, "refused-unattended")
         raise PermissionError(f"{name} would {what}; unattended runs never do that.")
     if ctx.confirm is None:
+        audit(ctx, name, "refused-no-dialog")
         raise PermissionError(f"{name} would {what} and needs approval, but no approval dialog is available here.")
     message = preview or _approval_message(name, args)
     try:
-        ok = ctx.confirm(f"Allow Sovereign to {what}?", message) is True
+        answer = ctx.confirm(f"Allow Sovereign to {what}?", message)
     except Exception as e:  # timeout or closed dialog = no
         ge.log(f"  approval for {name} failed: {e}")
-        ok = False
+        answer = e
+    ok = answer is True
+    audit(ctx, name, "approved" if ok else f"declined ({type(answer).__name__})")
     if not ok:
         raise PermissionError(f"The user declined {name}.")
 
@@ -817,6 +833,8 @@ def _call_tool(ctx: AgentContext, name: str, arguments: Any) -> str:
             except Exception:
                 preview = None
         require_approval(ctx, name, args, preview)
+    elif name in ctx.extra_tools:
+        audit(ctx, name, "ran (read-only)")
     import inspect
 
     sig = inspect.signature(fn)

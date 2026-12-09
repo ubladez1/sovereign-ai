@@ -110,3 +110,37 @@ def test_run_python_tool_requires_approval_preview(root, monkeypatch):
     ctx2.gates.update(gates)
     out, cat = sa.dispatch_ex(ctx2, "run_python", {"script_path": s})
     assert cat and out.startswith("Blocked:")
+
+
+def test_gated_decisions_are_audited_without_arguments(root, monkeypatch):
+    import sovereign_agent as sa
+
+    secret_arg = {"script_path": "Scratch/secret_name_xyz.py"}
+    cases = [
+        (sa.AgentContext(root, [], confirm=lambda t, m: True, unattended=True), "refused-unattended"),
+        (sa.AgentContext(root, []), "refused-no-dialog"),
+        (sa.AgentContext(root, [], confirm=lambda t, m: True), "approved"),
+        (sa.AgentContext(root, [], confirm=lambda t, m: False), "declined (bool)"),
+        (sa.AgentContext(root, [], confirm=lambda t, m: {"error": "x"}), "declined (dict)"),
+    ]
+    for ctx, _ in cases:
+        try:
+            sa.require_approval(ctx, "run_python", secret_arg)
+        except PermissionError:
+            pass
+    lines = (root / "_work" / "bot-logs" / "audit.log").read_text().splitlines()
+    assert [ln.split("\t")[3] for ln in lines] == [d for _, d in cases]
+    assert [ln.split("\t")[1] for ln in lines] == ["unattended", "no-dialog", "interactive", "interactive", "interactive"]
+    assert "secret_name_xyz" not in "\n".join(lines)
+
+
+def test_background_tasks_and_api_runs_are_detected():
+    import bot_tools
+
+    assert bot_tools.is_background_task({"task": "title_generation"})
+    assert bot_tools.is_background_task({}, "tags_generation")
+    assert not bot_tools.is_background_task({"session_id": "s", "chat_id": "c", "message_id": "m"})
+    assert not bot_tools.is_background_task(None)
+    assert bot_tools.is_unattended({"sai_unattended": True}, {"session_id": "s"})
+    assert bot_tools.is_unattended({}, {"chat_id": "c"})
+    assert not bot_tools.is_unattended({}, {"session_id": "s"})
