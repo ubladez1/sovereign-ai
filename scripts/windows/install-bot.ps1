@@ -1,4 +1,4 @@
-# Sovereign bot setup (docs/BOT.md). Run as the normal user, not elevated:
+# Sovereign AI Bot Mode (optional add-on, docs/BOT.md) setup. Run as the normal user, not elevated:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\install-bot.ps1
 # Options: -BriefTime 06:30  -SkipTasks  -SkipVenv
 # Creates folders under Documents\Sovereign AI, the secrets folder, a config template,
@@ -22,7 +22,7 @@ $Venv = Join-Path $env:LOCALAPPDATA 'AIStack\sai-bot-venv'
 # 1. Folders
 $dirs = 'Inbox','Scratch','Notes','Summaries\Inbox','Jobs\inbox','Jobs\working','Jobs\done','Jobs\failed','config\state','_work\bot-logs'
 foreach ($d in $dirs) { New-Item -ItemType Directory -Force -Path (Join-Path $Root $d) | Out-Null }
-Write-Host "Folders ready under $Root"
+Write-Host "Sovereign AI Bot Mode folders ready under $Root"
 
 # 2. Secrets folder, readable only by this user (values are added by hand; see docs/BOT.md)
 New-Item -ItemType Directory -Force -Path $Secrets | Out-Null
@@ -58,22 +58,22 @@ if (-not $SkipTasks) {
     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     $at = [datetime]::ParseExact($BriefTime, 'HH:mm', $null)
     $tasks = @(
-        @{ Name = 'SovereignAI-MorningBrief'; Cmd = 'brief'; Trigger = (New-ScheduledTaskTrigger -Daily -At $at) },
-        @{ Name = 'SovereignAI-InboxWatch';   Cmd = 'inbox'; Trigger = (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)) },
-        @{ Name = 'SovereignAI-JobsWatch';    Cmd = 'jobs';  Trigger = (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2)) }
+        @{ Name = 'SovereignAI-MorningBrief'; Cmd = 'brief'; Switch = 'morning_brief'; Trigger = (New-ScheduledTaskTrigger -Daily -At $at) },
+        @{ Name = 'SovereignAI-InboxWatch';   Cmd = 'inbox'; Switch = 'inbox_watch'; Trigger = (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)) },
+        @{ Name = 'SovereignAI-JobsWatch';    Cmd = 'jobs'; Switch = 'jobs_inbox';  Trigger = (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2)) }
     )
     foreach ($t in $tasks) {
         Unregister-ScheduledTask -TaskName $t.Name -Confirm:$false -ErrorAction SilentlyContinue
         $action = New-ScheduledTaskAction -Execute $PyW -Argument "`"$Bot`" $($t.Cmd)" -WorkingDirectory $Root
         Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $t.Trigger -Settings $settings `
-            -Principal $principal -Description "Sovereign AI bot routine: $($t.Cmd) (docs/BOT.md)" | Out-Null
+            -Principal $principal -Description "Sovereign AI Bot Mode routine: $($t.Cmd). Does nothing until routines.$($t.Switch) is true in config\sai_bot.json (docs/BOT.md)" | Out-Null
         Write-Host "Registered $($t.Name)"
     }
 }
 
 Write-Host ''
 Write-Host 'Next steps (docs/BOT.md):'
-Write-Host "  1. Edit $Cfg (turn on mail/calendar/home only after adding their secrets)."
+Write-Host "  1. Edit $Cfg. Every Bot Mode feature is off until you switch it on: routines.morning_brief, routines.inbox_watch, routines.jobs_inbox, mail, calendar, code_runner, mcp_servers.files and mcp_servers.home. Add a feature's secrets before turning it on."
 Write-Host "  2. Put each secret in its own file in $Secrets (imap_password, calendar_ics_url, owui_api_key, home_assistant_token)."
 Write-Host "  3. Check: & `"$($Venv)\Scripts\python.exe`" `"$Bot`" check"
 Write-Host '  4. Restart Open WebUI so the Sovereign pipe loads the new files.'

@@ -1,5 +1,5 @@
 {
-  "_comment": "Copied to Documents\\Sovereign AI\\config\\sai_bot.json by install-bot.ps1. No secrets here: passwords, tokens and the calendar address go in %USERPROFILE%\\.sovereign-ai\\secrets\\<name> (one value per file). See docs/BOT.md.",
+  "_comment": "Sovereign AI Bot Mode (optional). Copied to Documents\\Sovereign AI\\config\\sai_bot.json by install-bot.ps1. No secrets here: passwords, tokens and the calendar address go in %USERPROFILE%\\.sovereign-ai\\secrets\\<name> (one value per file). See docs/BOT.md.",
   "mail": {
     "enabled": false,
     "host": "imap.example.com",
@@ -17,12 +17,16 @@
     "timezone": ""
   },
   "code_runner": {
-    "enabled": true,
+    "enabled": false,
     "timeout_s": 60,
     "max_timeout_s": 300,
     "python": ""
   },
   "routines": {
+    "_comment": "morning_brief, inbox_watch and jobs_inbox switch the scheduled routines on or off. All off by default.",
+    "morning_brief": false,
+    "inbox_watch": false,
+    "jobs_inbox": false,
     "backend": "auto",
     "owui_url": "http://127.0.0.1:8080",
     "owui_model": "sovereign",

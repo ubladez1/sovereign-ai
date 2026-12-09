@@ -1,4 +1,4 @@
-"""Phase 3: Jobs inbox (Grok Bot bridge)."""
+"""Phase 3: Jobs inbox (jobs from an outside assistant or script)."""
 import json
 
 import pytest

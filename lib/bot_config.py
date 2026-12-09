@@ -1,4 +1,4 @@
-"""Settings and secrets for the Sovereign bot features (docs/BOT.md).
+"""Settings and secrets for Sovereign AI Bot Mode, an optional add-on (docs/BOT.md).
 
 Settings: ``Documents\\Sovereign AI\\config\\sai_bot.json`` (or ``SAI_CONFIG``).
 The agent's own file tools cannot read or write ``config\\``.
@@ -54,7 +54,11 @@ DEFAULTS: dict[str, Any] = {
         "max_timeout_s": 300,
         "python": "",  # "" = the Python running Open WebUI
     },
+    # Scheduled routines (sai_bot.py). Each is off unless switched on here.
     "routines": {
+        "morning_brief": False,
+        "inbox_watch": False,
+        "jobs_inbox": False,
         "backend": "auto",  # auto | owui | ollama
         "owui_url": "http://127.0.0.1:8080",
         "owui_model": "sovereign",

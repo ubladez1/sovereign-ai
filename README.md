@@ -16,7 +16,7 @@ This repository is the code that goes with [docs/TUTORIAL.md](docs/TUTORIAL.md).
 - The Sovereign pipe: a general agent with tools, plus a dedicated Long Document pipe with glossary / summary / check / fix modes
 - Optional local image generation with [ComfyUI](https://github.com/comfyanonymous/ComfyUI) and FLUX.1 schnell
 - Outputs under `%USERPROFILE%\Documents\Sovereign AI`, not on the Desktop
-- Optional local bot features ([docs/BOT.md](docs/BOT.md)): memory, a morning brief, a watched Inbox folder, read-only mail and calendar, Home Assistant control, a sandboxed Python runner, and a jobs inbox. Sends, device actions, and code runs always ask first.
+- Optional add-on, **Sovereign AI Bot Mode** ([docs/BOT.md](docs/BOT.md)), off by default: memory, a morning brief, a watched Inbox folder, read-only mail and calendar, Home Assistant control, a sandboxed Python runner, and a jobs inbox. Sends, device actions, and code runs always ask first.
 
 ## Models (US and allied sources)
 
@@ -79,10 +79,10 @@ lib/                      Engine modules used by the pipes (keep these on disk)
 openwebui/functions/      Pipe source to import into Open WebUI
 scripts/windows/          Start scripts, scheduled-task registration, installers, speedups
 comfyui/                  FLUX.1 schnell workflow JSON
-config/                   Bot config template (no secrets)
+config/                   Sovereign AI Bot Mode config template (no secrets)
 tests/                    Unit tests (no live models required)
 docs/TUTORIAL.md          Full step-by-step guide
-docs/BOT.md               Local bot setup: routines, tools, approvals
+docs/BOT.md               Sovereign AI Bot Mode (optional): routines, tools, approvals
 docs/SPEEDUPS.md          Measured speedups, model decisions, and deploy scripts
 docs/speedup_research.md  Source research for the speedups work
 ```

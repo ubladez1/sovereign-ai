@@ -1,6 +1,23 @@
-# Sovereign as a local bot
+# Sovereign AI Bot Mode (optional add-on)
 
-This page turns Sovereign into a bot that runs entirely on your PC. It has lasting memory, a morning brief, a watched Inbox folder, read-only mail and calendar, Home Assistant device control, and a sandboxed Python runner. You open it from your phone in Open WebUI over Tailscale. None of it needs a cloud assistant. The Grok Bot job bridge (phase 3) is optional.
+Sovereign AI Bot Mode is an optional add-on in the same Sovereign AI repo. It turns Sovereign into a bot that runs entirely on your PC. It has lasting memory, a morning brief, a watched Inbox folder, read-only mail and calendar, Home Assistant device control, and a sandboxed Python runner. You open it from your phone in Open WebUI over Tailscale. None of it needs a cloud assistant. The jobs inbox lets an outside assistant or script hand SAI jobs through a folder. The base Sovereign AI install does not turn any of this on: you add Bot Mode as a separate step with `scripts\windows\install-bot.ps1`, and each feature has its own on/off switch in `config\sai_bot.json`.
+
+## On/off switches
+
+All Bot Mode features are **off by default**, even after `install-bot.ps1` runs. Turn on only what you want in `Documents\Sovereign AI\config\sai_bot.json`. If that file does not exist, everything is off.
+
+| Feature | Switch in `sai_bot.json` | Default | Where it is honored |
+|---|---|---|---|
+| Morning brief | `routines.morning_brief` | off | `sai_bot.py brief` (task `SovereignAI-MorningBrief`) skips when off |
+| Inbox watch | `routines.inbox_watch` | off | `sai_bot.py inbox` (task `SovereignAI-InboxWatch`) skips when off |
+| Jobs inbox | `routines.jobs_inbox` | off | `sai_bot.py jobs` (task `SovereignAI-JobsWatch`) skips when off |
+| Mail (read-only) | `mail.enabled` | off | Agent tools and the morning brief |
+| Calendar (read-only) | `calendar.enabled` | off | Agent tools and the morning brief |
+| Code runner | `code_runner.enabled` | off | `run_python` agent tool (each run still asks you first) |
+| MCP files tools | `mcp_servers.files.enabled` | off | Tool bridge in chat |
+| Home Assistant | `mcp_servers.home.enabled` | off | Tool bridge in chat (each device action still asks you first) |
+
+A switched-off routine writes one line to `_work\bot-logs\sai_bot.log` and exits. `sai_bot.py check` lists every switch. Open WebUI Memory is an Open WebUI setting, not a Bot Mode switch.
 
 Nothing here uses extra GPU memory. The routines load the chat model only when they run, the same way a chat does, and fall back to Ollama when llama-server can't start.
 
@@ -36,7 +53,7 @@ Open WebUI Automations could also run the brief, but it is not verified that an 
 
 Run these in PowerShell as your normal user, from the repo folder.
 
-1. Update the engine files and set up the bot:
+1. Update the engine files and set up Sovereign AI Bot Mode (optional, separate from the base install):
 
    ```powershell
    git pull
@@ -77,7 +94,7 @@ Run these in PowerShell as your normal user, from the repo folder.
    & $py $bot jobs
    ```
 
-To undo: unregister the `SovereignAI-*` scheduled tasks, delete `config\sai_bot.json` (which turns every bot tool off), and re-import the previous pipe.
+To undo: unregister the `SovereignAI-*` scheduled tasks, delete `config\sai_bot.json` (which turns every Bot Mode feature off), and re-import the previous pipe.
 
 ## Phase 4 credentials and values
 
@@ -105,19 +122,19 @@ The bridge itself never listens on a port. It only connects out to Home Assistan
 
 `pim-mcp` is a capable single binary with a `--read-only` mode, but its README calls it early-stage. Using it means trusting and re-reviewing a third-party Go codebase on every update, and read-only is just a flag. `lib/pim_readonly.py` is a few hundred lines of standard-library Python with no send or write code at all. A proxy refuses every IMAP command except LOGIN, EXAMINE, UID SEARCH, UID FETCH (PEEK only) and LOGOUT. The tests check all of this.
 
-## Jobs inbox (Grok Bot bridge)
+## Jobs inbox (jobs from an outside assistant or script)
 
 A job is either:
 
 - a `.json` file: `{"instruction": "Summarize the attached report in 5 bullets", "files": ["Inbox/report.pdf"]}`. The files must be inside the Sovereign AI folder, at most 10, and never in `config\`.
 - a `.md` or `.txt` file whose whole text is the instruction.
 
-Grok Bot (or you) drops the file into `Documents\Sovereign AI\Jobs\inbox\`. Within 2 minutes the watcher does the following:
+An outside assistant or a script (or you) drops the file into `Documents\Sovereign AI\Jobs\inbox\`. Within 2 minutes the watcher does the following:
 1. Moves the file to `Jobs\working\`.
 2. Runs it through Sovereign, unattended: no sends, no device actions, no code.
 3. Writes `Jobs\done\<id>.result.md`, `<id>.summary.txt` and `<id>.status.json`, and moves the job file to `Jobs\done\<id>.job.json`.
 
-A failed job ends up in `Jobs\failed\` with its error in the status file. Grok Bot reads only the summary file.
+A failed job ends up in `Jobs\failed\` with its error in the status file. The sender only needs to read the summary file.
 
 ## Code runner
 

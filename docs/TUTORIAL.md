@@ -571,6 +571,12 @@ These are the problems that actually showed up while building the stack.
 
 **A long job stopped overnight.** The PC slept or shut down. Set sleep to Never while you run long-document jobs, or use a presentation/awake setting. Logging out of Windows also stops the logon-started tasks.
 
+## Optional: Sovereign AI Bot Mode
+
+Sovereign AI Bot Mode is an optional add-on in this repo. It adds a morning brief, a watched Inbox folder, a jobs inbox (an outside assistant or script can hand SAI jobs through a folder), read-only mail and calendar, Home Assistant control, MCP tools, and a sandboxed Python runner. You don't need it for the base Sovereign AI setup above.
+
+To add it, run `scripts\windows\install-bot.ps1` as a separate step. Every Bot Mode feature stays off until you switch it on in `config\sai_bot.json`. See [docs/BOT.md](BOT.md) for setup, the switches, and the security model.
+
 # 11. Privacy notes
 
 - Chats, uploads, and generated files stay on the PC, except when you deliberately use web search or visit a website.

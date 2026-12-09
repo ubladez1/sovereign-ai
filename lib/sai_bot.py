@@ -281,7 +281,7 @@ def run_inbox(cfg: dict[str, Any], root: Path, ask: AskFn, now: float | None = N
     return written
 
 
-# ----------------------------------------------------------------------------- jobs (Grok Bot bridge)
+# ----------------------------------------------------------------------------- jobs inbox (outside assistants or scripts hand SAI jobs through a folder)
 
 def parse_job(path: Path, root: Path) -> dict[str, Any]:
     if path.stat().st_size > MAX_JOB_BYTES:
@@ -337,7 +337,7 @@ def run_jobs(cfg: dict[str, Any], root: Path, ask: AskFn, backend_label: str = "
                 except Exception as e:
                     text = f"(could not read: {e})"
                 docs.append(f"<data name=\"{p.relative_to(root).as_posix()}\">\n{text}\n</data>")
-            prompt = (f"Job from the Grok Bot bridge. Instruction:\n<data>\n{job['instruction']}\n</data>\n\n"
+            prompt = (f"Job from the jobs inbox. Instruction:\n<data>\n{job['instruction']}\n</data>\n\n"
                       "Do what the instruction asks using only the material below. You cannot send anything, "
                       "control devices or run code in this run; if the job needs that, say so.\n\n"
                       + ("\n\n".join(docs) if docs else "(No files attached.)"))
@@ -406,6 +406,8 @@ def check(cfg: dict[str, Any]) -> list[str]:
     lines.append(f"code runner: {'on' if (cfg.get('code_runner') or {}).get('enabled') else 'off'}")
     key_set = bot_config.has_secret(r.get("owui_key_secret") or "")
     lines.append(f"routines backend: {r.get('backend')} (Open WebUI key {'set' if key_set else 'missing'})")
+    for key, label in (("morning_brief", "morning brief"), ("inbox_watch", "inbox watch"), ("jobs_inbox", "jobs inbox")):
+        lines.append(f"routine {label}: {'on' if cfg.get('_present') and r.get(key) else 'off'}")
     for name, s in (cfg.get("mcp_servers") or {}).items():
         lines.append(f"mcp server {name}: {'on' if s.get('enabled') else 'off'} ({s.get('transport', 'stdio')}), "
                      f"{len(s.get('allow') or [])} allowed tools")
@@ -421,6 +423,12 @@ def main(argv: list[str] | None = None) -> int:
     cfg = bot_config.load(root)
     if a.command == "check":
         print("\n".join(check(cfg)))
+        return 0
+    switch = {"brief": "morning_brief", "inbox": "inbox_watch", "jobs": "jobs_inbox"}[a.command]
+    routines = cfg.get("routines") or {}
+    if not cfg.get("_present") or not routines.get(switch):
+        why = "no config/sai_bot.json" if not cfg.get("_present") else f"routines.{switch} is off"
+        log(root, f"{a.command}: skipped, Sovereign AI Bot Mode routine is off ({why})")
         return 0
     with Lock(root, a.command) as lock:
         if lock is None:

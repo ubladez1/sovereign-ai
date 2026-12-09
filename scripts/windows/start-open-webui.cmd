@@ -25,7 +25,7 @@ set "RAG_TEXT_SPLITTER=token"
 set "CHUNK_SIZE=768"
 set "CHUNK_OVERLAP=96"
 
-rem Sovereign bot routines (docs/BOT.md): API keys may only call chat completions.
+rem Sovereign AI Bot Mode routines (docs/BOT.md): API keys may only call chat completions.
 rem These are persistent settings: they apply on first boot only. On an existing install
 rem set them in Settings > Authentication (API Keys on, Endpoint Restrictions on).
 set "ENABLE_API_KEYS=true"
