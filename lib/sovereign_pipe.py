@@ -201,6 +201,7 @@ class Pipe:
         __metadata__: Optional[dict] = None,
         __request__=None,
         __event_call__=None,
+        __task__=None,
     ):
         async def emit(description: str, done: bool = False) -> None:
             if __event_emitter__:
@@ -213,6 +214,19 @@ class Pipe:
             ge.OLLAMA = self.valves.OLLAMA_URL.rstrip("/")
             root = spaths.ensure_root(self.valves.OUTPUT_DIR)
             data_dir = Path(self.valves.DATA_DIR)
+            # Open WebUI background tasks (title, tags, follow-ups, autocomplete) also
+            # call this pipe, with the chat pasted into the prompt. Answer them with a
+            # plain model call: never run the agent or its tools for them.
+            import bot_tools
+
+            if bot_tools.is_background_task(__metadata__, __task__):
+                import llm_backend
+                import sovereign_models as models
+
+                msgs = _messages_for_chat(body, history=[m for m in (body.get("messages") or []) if isinstance(m, dict)])
+                data = await asyncio.to_thread(llm_backend.chat, models.bolt_model(), msgs, None, temperature=0.2)
+                yield ((data.get("message") or {}).get("content") or "").strip()
+                return
             message = ch.last_user_text(body, __metadata__) or _user_text(body)
             history = ch.trim_messages(body.get("messages") or [], metadata=__metadata__)
             memories = ch.load_memories(user=__user__, metadata=__metadata__, body=body, data_dir=data_dir)

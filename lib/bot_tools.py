@@ -177,6 +177,11 @@ def make_event_confirm(event_call: Any, loop: asyncio.AbstractEventLoop | None, 
     return confirm
 
 
+def is_background_task(metadata: dict[str, Any] | None, task: Any = None) -> bool:
+    """Open WebUI's own background calls (title, tags, follow-ups, queries) carry a task name."""
+    return bool(task or (metadata or {}).get("task"))
+
+
 def is_unattended(body: dict[str, Any] | None, metadata: dict[str, Any] | None) -> bool:
     """Scheduled/API runs have no browser session; treat them as unattended."""
     if isinstance(body, dict) and body.get("sai_unattended"):
