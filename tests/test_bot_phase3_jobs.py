@@ -77,3 +77,20 @@ def test_agent_cannot_queue_jobs_for_itself(root):
 
     with pytest.raises(PermissionError):
         sa.tool_write_file(sa.AgentContext(root, []), "Jobs/inbox/x.json", "{}")
+
+
+def test_job_without_files_answers_from_general_knowledge(tmp_path):
+    import sai_bot
+    import sovereign_paths as paths
+    root = paths.ensure_bot_dirs(tmp_path / "Sovereign AI")
+    (root / "Jobs" / "inbox" / "q.md").write_text("Give three tips for a dust-free shop.", encoding="utf-8")
+    seen = []
+
+    def ask(system, prompt):
+        seen.append(prompt)
+        return "1. Collect dust at the source."
+
+    sai_bot.run_jobs({"routines": {}}, root, ask, "test")
+    assert "No files are attached" in seen[0] and "general knowledge" in seen[0]
+    assert "only the attached files" not in seen[0]
+    assert (root / "Jobs" / "done" / "q.result.md").exists()

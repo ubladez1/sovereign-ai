@@ -67,6 +67,10 @@ class StdioClient:
                 if k.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME",
                                  "TEMP", "TMP", "PROGRAMFILES", "PROGRAMDATA", "COMSPEC", "PATHEXT", "NODE_PATH"}}
         base.update(self.env or {})
+        if not (shutil.which(self.cmd[0]) or os.path.isfile(self.cmd[0])):
+            hint = (" Install Node.js LTS (it provides npx), then restart Open WebUI."
+                    if Path(self.cmd[0]).stem.lower() in ("npx", "node", "npm") else "")
+            raise MCPError(f"{self.cmd[0]!r} was not found on PATH.{hint}")
         self.proc = subprocess.Popen(
             self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=self.cwd, env=base, shell=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

@@ -12,7 +12,8 @@ Limits:
 - Minimal environment: no tokens or API keys are passed through.
 - Wall-clock timeout (default 60 s, max from config); the process is killed after.
 - An audit hook installed before the script starts blocks starting processes,
-  network sockets, ctypes/winreg, and file writes, deletes or renames outside the
+  network sockets, ctypes/winreg/_winapi (raw Windows file and process handles),
+  and file writes, deletes or renames outside the
   run folder, and file reads outside the run folder and the Python installation.
   This is defense in depth for code the user already approved, not a VM.
 - Output is capped.
@@ -42,7 +43,7 @@ _READ = [_RUN] + sorted({os.path.realpath(p) for p in (sys.prefix, sys.base_pref
 _READ += [os.path.realpath(p) for p in sys.path if p and os.path.isdir(p)]
 _BLOCK = ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty",
           "os.startfile", "os.kill", "os.killpg", "pty.spawn", "socket.connect", "socket.bind", "socket.sendto",
-          "socket.getaddrinfo", "socket.gethostbyname", "ctypes.", "winreg.", "_winapi.CreateProcess",
+          "socket.getaddrinfo", "socket.gethostbyname", "ctypes.", "winreg.", "_winapi.",
           "webbrowser.open", "urllib.Request", "http.client.connect", "ftplib.", "smtplib.", "imaplib.", "poplib.",
           "telnetlib.", "msvcrt.", "os.add_dll_directory", "sys.addaudithook",
           "sys.remote_exec", "os.setuid")

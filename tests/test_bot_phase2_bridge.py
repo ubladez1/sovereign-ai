@@ -255,3 +255,22 @@ def test_router_sends_bot_requests_to_agent():
     assert ir.rule_route("any unread emails from the bank", [], False) == "agent"
     assert ir.rule_route("start the roomba", [], False) == "agent"
     assert ir.rule_route("what's the weather today", [], False) == "web"
+
+
+def test_missing_stdio_command_gives_clear_error():
+    import tool_bridge
+    c = tool_bridge.StdioClient("npx-not-installed-xyz", [])
+    try:
+        c.start()
+    except tool_bridge.MCPError as e:
+        assert "was not found on PATH" in str(e)
+    else:
+        raise AssertionError("expected MCPError")
+    c2 = tool_bridge.StdioClient("npx", [])
+    c2.cmd[0] = "/nonexistent/dir/npx"
+    try:
+        c2.start()
+    except tool_bridge.MCPError as e:
+        assert "Node.js LTS" in str(e)
+    else:
+        raise AssertionError("expected MCPError")

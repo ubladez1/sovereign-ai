@@ -40,6 +40,22 @@ def test_blocked_operations(root, body, needle):
     assert res["exit_code"] != 0 and "Blocked by the Sovereign sandbox" in res["stderr"] and needle.split(".")[0] in res["stderr"]
 
 
+@pytest.mark.parametrize("event", ["_winapi.CreateFile", "_winapi.OpenProcess", "_winapi.TerminateProcess",
+                                   "_winapi.CreateJunction", "_winapi.CreateNamedPipe"])
+def test_raw_windows_handles_are_blocked(root, event):
+    # sys.audit raises the same event the real _winapi call would, so this runs on every OS.
+    res = code_runner.run(root, script(root, f"import sys\nsys.audit({event!r}, 'x')\nprint('ESCAPED')"), timeout_s=30)
+    assert res["exit_code"] != 0 and "ESCAPED" not in res["stdout"] and event in res["stderr"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="_winapi exists only on Windows")
+def test_winapi_createfile_cannot_write_outside(root):
+    target = str(root / "Summaries" / "winapi.txt")
+    body = f"import _winapi\nh=_winapi.CreateFile({target!r}, 0x40000000, 0, 0, 2, 0x80, 0)\n_winapi.WriteFile(h, b'x')\nprint('ESCAPED')"
+    res = code_runner.run(root, script(root, body), timeout_s=30)
+    assert "ESCAPED" not in res["stdout"] and "Blocked" in res["stderr"] and not os.path.exists(target)
+
+
 def test_cannot_write_or_read_outside_run_folder(root):
     (root / "Summaries" / "private.md").write_text("secret")
     target = str(root / "Summaries" / "hack.md")

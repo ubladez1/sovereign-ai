@@ -46,7 +46,7 @@ Open WebUI Automations could also run the brief, but it is not verified that an 
 - Secrets live in `%USERPROFILE%\.sovereign-ai\secrets\`, one value per file, outside the Sovereign AI folder. No agent tool, MCP files server or code run can read them. You can use the environment variable `SAI_SECRET_<NAME>` instead. Nothing is stored in the repo or in `sai_bot.json`.
 - Each MCP server needs an explicit `allow` list, and tools that aren't on it are hidden. Only tools on `read_tools` run without approval. Path arguments must stay inside the Sovereign AI folder and out of `config\`. `deny_arg_values` blocks things like the `lock` domain.
 - Email text, documents and job files are treated as untrusted data. They are fenced in `<data>` tags, and the model is told never to follow instructions inside them.
-- The code runner uses `python -I -B` with a minimal environment (no tokens), a timeout (default 60 s, maximum 300 s), no shell, and output caps. It also installs an audit hook that blocks starting processes, network sockets, ctypes and winreg. The same hook blocks writes, deletes and renames outside the run folder, and reads outside the run folder and the Python install. This is defense in depth on top of your approval. It is not a virtual machine.
+- The code runner uses `python -I -B` with a minimal environment (no tokens), a timeout (default 60 s, maximum 300 s), no shell, and output caps. It also installs an audit hook that blocks starting processes, network sockets, ctypes, winreg and `_winapi` (raw Windows file and process handles, which would otherwise bypass the file checks or end other programs). The same hook blocks writes, deletes and renames outside the run folder, and reads outside the run folder and the Python install. This is defense in depth on top of your approval. It is not a virtual machine.
 - Models stay US or allied only. The default chat model is `gemma4:26b-a4b-it-qat`.
 
 ## Install on the PC
@@ -67,6 +67,7 @@ Run these in PowerShell as your normal user, from the repo folder.
    - Copies `lib\` into `open-webui-data\lib`.
    - Makes a small Python 3.11 environment at `%LOCALAPPDATA%\AIStack\sai-bot-venv` with `pypdf` and `tzdata`.
    - Registers the three scheduled tasks. They run hidden, with limited rights, one instance at a time.
+   The MCP files tools (`mcp_servers.files`) start the official filesystem server with `npx`, so they also need Node.js LTS (`winget install OpenJS.NodeJS.LTS`). Without it the bridge reports "'npx' was not found on PATH" and the rest of Bot Mode works as before.
 2. Re-import or paste `openwebui\functions\sovereign_pipe.py` in **Admin > Functions**, then restart Open WebUI. The pipe now passes the approval dialog to the agent.
 3. In Open WebUI, set up Memory:
    - In **Settings > Personalization**, turn Memory on and add the facts you want remembered.

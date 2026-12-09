@@ -337,10 +337,18 @@ def run_jobs(cfg: dict[str, Any], root: Path, ask: AskFn, backend_label: str = "
                 except Exception as e:
                     text = f"(could not read: {e})"
                 docs.append(f"<data name=\"{p.relative_to(root).as_posix()}\">\n{text}\n</data>")
-            prompt = (f"Job from the jobs inbox. Instruction:\n<data>\n{job['instruction']}\n</data>\n\n"
-                      "Do what the instruction asks using only the material below. You cannot send anything, "
-                      "control devices or run code in this run; if the job needs that, say so.\n\n"
-                      + ("\n\n".join(docs) if docs else "(No files attached.)"))
+            limits = ("You cannot send anything, control devices or run code in this run; if the job needs that, "
+                      "say so.")
+            if docs:
+                prompt = (f"Job from the jobs inbox. Instruction:\n<data>\n{job['instruction']}\n</data>\n\n"
+                          f"Do what the instruction asks using only the attached files below. {limits}\n\n"
+                          + "\n\n".join(docs))
+            else:
+                # No files: a plain question or task. Answer it from general knowledge instead of
+                # refusing for lack of material (seen on the PC with Gemma 4 26B).
+                prompt = (f"Job from the jobs inbox. Instruction:\n<data>\n{job['instruction']}\n</data>\n\n"
+                          "No files are attached. Do what the instruction asks from your own general knowledge "
+                          f"and say if you are unsure. {limits}")
             result = ask(SYSTEM, prompt) or "(no output)"
             try:
                 short = ask(SYSTEM, f"Summarize this result in at most 3 short sentences.\n\n<data>\n{result[:12000]}\n</data>")
