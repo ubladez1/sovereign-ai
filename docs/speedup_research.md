@@ -88,4 +88,4 @@ Verdict: no US/allied model of the same size or smaller has a clean same-harness
 - Cloud-router savings (85-98%) are API dollars, not VRAM swaps.
 - Training-data provenance of US/allied models was not audited, only base-model lineage.
 
-Source reports from the research runs: /workspace/grok-sov-1..5.txt (raw), /workspace/sov-research/q1.md, q2.md, q5.md, /workspace/sovereign-ai/docs/Q3-long-context-memory.md, and grok-sov-4.txt for Q4.
+Source reports from the research runs were local notes and are not part of this repository. The long-context writeup is [Q3-long-context-memory.md](Q3-long-context-memory.md).

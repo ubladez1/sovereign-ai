@@ -140,6 +140,7 @@ def test_bolt_loaded_reads_api_ps(monkeypatch):
     assert ir.bolt_loaded() is True
 
 
+@pytest.mark.needs_model
 def test_real_minilm_on_held_out_prompts(no_bolt, monkeypatch):
     pytest.importorskip("sentence_transformers", reason="real MiniLM check needs sentence-transformers")
     route_knn.set_router(None)

@@ -14,6 +14,7 @@ venv/
 .DS_Store
 Thumbs.db
 # Local outputs and machine-specific data, never commit
+.grok/
 Documents/
 open-webui-data/
 AIStack/logs/

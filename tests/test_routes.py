@@ -40,5 +40,9 @@ def main() -> int:
     print("failed", failed)
     return 1 if failed else 0
 
+def test_rule_routes():
+    assert main() == 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

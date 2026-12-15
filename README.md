@@ -1,3 +1,5 @@
+[![CI](https://github.com/ubladez1/sovereign-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/ubladez1/sovereign-ai/actions/workflows/ci.yml)
+
 # Sovereign AI
 
 A private, local assistant stack for a Windows PC with an NVIDIA GPU. Chats, uploads, and generated files stay on the machine. A single Open WebUI assistant (the Sovereign pipe) routes each request to the right local model or tool: short answers, long-document work, web search, file editing, and optional image generation.
@@ -81,6 +83,8 @@ scripts/windows/          Start scripts, scheduled-task registration, installers
 comfyui/                  FLUX.1 schnell workflow JSON
 config/                   Sovereign AI Bot Mode config template (no secrets)
 tests/                    Unit tests (no live models required)
+requirements-dev.txt      pytest and ruff for local runs and CI
+.github/workflows/ci.yml  Lint and unit tests on push and pull request
 docs/TUTORIAL.md          Full step-by-step guide
 docs/BOT.md               Sovereign AI Bot Mode (optional): routines, tools, approvals
 docs/SPEEDUPS.md          Measured speedups, model decisions, and deploy scripts
@@ -88,6 +92,22 @@ docs/speedup_research.md  Source research for the speedups work
 ```
 
 The Sovereign agent keeps the full conversation in context, so follow-ups like "do that" or "what is my favorite color?" resolve against earlier turns. It can list, read, and search documents; run a long map/merge job; write or edit versioned files under the Sovereign AI folder (no shell); search the web; generate an image; and build, check, and fix a glossary or term list. After it drafts a list or summary it can verify against the source and correct itself, up to a small step cap. If Open WebUI Memory is enabled, lasting facts are injected into the assistant's context.
+
+## Running tests
+
+From a clone of this repo, with Python 3.11 or newer:
+
+```bash
+python -m pip install -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+`pytest` collects `tests/` only. `lib/test_routes.py` is the copy the Windows deploy step runs; the cases it executes live in `tests/test_routes.py`. You can also run that file directly: `python tests/test_routes.py`.
+
+These are unit tests. They do not start Ollama, Open WebUI, ComfyUI, or a GPU. `tests/test_router_knn.py` has one optional MiniLM check, marked `needs_model`, which skips unless `sentence-transformers` is installed and the encoder loads. The Windows `_winapi` sandbox check skips on other systems. CI runs `pytest -m "not needs_model and not needs_gpu and not needs_services"`.
+
+![pytest collecting and passing from the repo root](docs/images/pytest-cli.png)
 
 ## Privacy
 

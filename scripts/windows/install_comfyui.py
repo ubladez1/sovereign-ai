@@ -228,7 +228,6 @@ def main() -> int:
         setup_venv()
         download_ckpt()
         write_launchers()
-        register_task()
         REPORT.write_text(json.dumps({"ok": True, "ckpt": str(CKPT), "size": CKPT.stat().st_size if CKPT.exists() else 0}, indent=2), encoding="utf-8")
         log("INSTALL COMPLETE (server not started yet)")
         return 0
