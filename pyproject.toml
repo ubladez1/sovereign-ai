@@ -1,0 +1,23 @@
+[tool.pytest.ini_options]
+# lib/test_routes.py is a deploy script with the same basename as
+# tests/test_routes.py. Collecting only tests/ avoids that import clash.
+testpaths = ["tests"]
+pythonpath = ["lib", "tests"]
+addopts = "-ra"
+markers = [
+    "needs_model: downloads or loads model weights (skipped in CI)",
+    "needs_gpu: requires a local NVIDIA GPU (skipped in CI)",
+    "needs_services: requires Ollama, Open WebUI, ComfyUI, or another local service (skipped in CI)",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["lib", "tests", "scripts", "openwebui"]
+
+[tool.ruff.lint]
+# Default ruff (0.17) enables a few hundred style rules. This tree was not
+# written to that set. CI checks pyflakes and syntax/runtime errors, and
+# leaves unused imports and locals alone.
+select = ["F", "E9"]
+ignore = ["F401", "F841"]

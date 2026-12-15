@@ -21,6 +21,15 @@ def ok(cond: bool, label: str) -> bool:
     return cond
 
 
+def _finish(failed: int) -> int | None:
+    # The script totals these counts. Pytest treats a returned int as a warning,
+    # so the imported module asserts and returns None instead.
+    if __name__ == "__main__":
+        return failed
+    assert failed == 0
+    return None
+
+
 def test_trim_and_images() -> int:
     failed = 0
     long_old = "A" * 1000
@@ -72,7 +81,7 @@ def test_trim_and_images() -> int:
     tiny = ch.trim_messages(huge, max_chars=200)
     if not ok(tiny and tiny[-1]["role"] == "user" and 0 < len(tiny[-1]["content"]) <= 200, "truncates an oversized latest turn"):
         failed += 1
-    return failed
+    return _finish(failed)
 
 
 def test_context_and_prompt() -> int:
@@ -95,7 +104,7 @@ def test_context_and_prompt() -> int:
     )
     if not ok(ch.last_user_text(unwrapped) == "plain question" or ch.last_user_text({"messages": [{"role": "user", "content": "WRAPPER"}]}, {"user_prompt": "plain question"}) == "plain question", "uses metadata user_prompt when present"):
         failed += 1
-    return failed
+    return _finish(failed)
 
 
 def test_memories() -> int:
@@ -132,7 +141,7 @@ def test_memories() -> int:
         skipped = ch.load_memories(user={"id": "u1"}, data_dir=data / "missing")
         if not ok(skipped == [], "missing database yields no memories"):
             failed += 1
-    return failed
+    return _finish(failed)
 
 
 def test_followup_routing() -> int:
@@ -149,7 +158,7 @@ def test_followup_routing() -> int:
     got = ir.rule_route("What is 2+2?", [], False)
     if not ok(got == "quick", f"short fact question is still quick, got {got}"):
         failed += 1
-    return failed
+    return _finish(failed)
 
 
 def test_agent_forwards_history() -> int:
@@ -202,7 +211,7 @@ def test_agent_forwards_history() -> int:
     # Single-turn still has the current message.
     if not ok(any(m.get("role") == "user" and "Hello there." in (m.get("content") or "") for m in captured[0]), "single-turn chat still sends the user message"):
         failed += 1
-    return failed
+    return _finish(failed)
 
 
 def main() -> int:
